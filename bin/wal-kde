@@ -47,6 +47,14 @@ def lighten(hex_color, factor=1.25):
     r, g, b = min(255, int(r * factor)), min(255, int(g * factor)), min(255, int(b * factor))
     return f"#{r:02x}{g:02x}{b:02x}"
 
+def blend_colors(c1, c2, factor=0.5):
+    r1, g1, b1 = hex_to_rgb_tuple(c1)
+    r2, g2, b2 = hex_to_rgb_tuple(c2)
+    r = int(r1 * (1 - factor) + r2 * factor)
+    g = int(g1 * (1 - factor) + g2 * factor)
+    b = int(b1 * (1 - factor) + b2 * factor)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
 def ensure_light(hex_str, min_lum=235):
     """Ensure color has at least min_lum luminance while preserving tint."""
     r, g, b = hex_to_rgb_tuple(hex_str)
@@ -148,6 +156,7 @@ def main():
     # 1. Generate QSS Stylesheet for Dolphin
     bg_dark_hex = darken(bg_hex, 0.75)
     bg_hover_hex = lighten(bg_hex, 1.35)
+    border_accent = blend_colors(bg_hex, folder_hex, 0.45)
 
     qss_content = f"""/* Pywal dynamic styling for Dolphin */
 QWidget {{
@@ -155,6 +164,29 @@ QWidget {{
     color: {fg_normal_hex};
     selection-background-color: {selection_hex};
     selection-color: {fg_selection_hex};
+}}
+
+/* Sidebar and Splitter Separators (subtle wallpaper accent border) */
+QMainWindow::separator {{
+    background-color: {border_accent};
+    width: 1px;
+    height: 1px;
+}}
+
+QMainWindow::separator:hover {{
+    background-color: {folder_hex};
+}}
+
+QSplitter::handle {{
+    background-color: {border_accent};
+}}
+
+QSplitter::handle:horizontal {{
+    width: 1px;
+}}
+
+QSplitter::handle:vertical {{
+    height: 1px;
 }}
 
 QTreeView, QListView, QTableView, QAbstractItemView {{
@@ -379,6 +411,21 @@ inactiveForeground={fg_dim_rgb}
         with open(DOLPHINRC, "w", encoding="utf-8") as f:
             dconfig.write(f, space_around_delimiters=False)
         print("Updated dolphinrc")
+
+    # 5. Live-update running Dolphin instances via DBus
+    try:
+        import subprocess
+        res = subprocess.run(["qdbus6"], capture_output=True, text=True, timeout=2)
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("org.kde.dolphin-"):
+                subprocess.run([
+                    "qdbus6", line, "/MainApplication",
+                    "org.qtproject.Qt.QApplication.setStyleSheet", qss_content
+                ], capture_output=True, timeout=2)
+                print(f"Applied live stylesheet to {line}")
+    except Exception:
+        pass
 
 if __name__ == "__main__":
     main()

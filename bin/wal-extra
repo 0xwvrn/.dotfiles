@@ -61,6 +61,7 @@ def ensure_light_hex(hex_str, min_lum=235):
 
 def update_gtk(bg, fg, accent, selection_bg, selection_fg, bg_dark, hover_bg):
     """Generates GTK 3 and GTK 4 css."""
+    sidebar_border = blend_colors(bg, accent, 0.45)
     css = f"""/* Pywal dynamic theme for GTK 3 & 4 */
 @define-color theme_bg_color {bg};
 @define-color theme_fg_color {fg};
@@ -69,6 +70,7 @@ def update_gtk(bg, fg, accent, selection_bg, selection_fg, bg_dark, hover_bg):
 @define-color theme_selected_bg_color {selection_bg};
 @define-color theme_selected_fg_color {selection_fg};
 @define-color borders {accent};
+@define-color sidebar_border {sidebar_border};
 @define-color headerbar_bg_color {bg_dark};
 @define-color headerbar_fg_color {fg};
 @define-color popover_bg_color {bg_dark};
@@ -152,6 +154,17 @@ separator.horizontal,
     min-height: 1px;
     margin: 4px 0px;
 }}
+
+/* Paned and Sidebar Dividers (subtle wallpaper accent border) */
+paned > separator {{
+    background-color: @sidebar_border;
+    min-width: 1px;
+    min-height: 1px;
+}}
+
+.sidebar, stacksidebar {{
+    border-right: 1px solid @sidebar_border;
+}}
 """
     settings_ini = """[Settings]
 gtk-theme-name = Adwaita-dark
@@ -165,7 +178,12 @@ gtk-xft-hinting = 1
 gtk-xft-hintstyle = hintslight
 gtk-xft-rgba = rgb
 """
-    for gtk_dir in [os.path.expanduser("~/.config/gtk-3.0"), os.path.expanduser("~/.config/gtk-4.0")]:
+    for gtk_dir in [
+        os.path.expanduser("~/.config/gtk-3.0"),
+        os.path.expanduser("~/.config/gtk-4.0"),
+        os.path.expanduser("~/.dotfiles/gtk-3.0"),
+        os.path.expanduser("~/.dotfiles/gtk-4.0"),
+    ]:
         os.makedirs(gtk_dir, exist_ok=True)
         path = os.path.join(gtk_dir, "gtk.css")
         with open(path, "w", encoding="utf-8") as f:
@@ -438,6 +456,7 @@ def update_obsidian(bg, fg, accent, c, bg_dark, is_dark):
         icon_col = ensure_light_hex(c['color7'], min_lum=190)
         icon_hover = "#ffffff"
         accent_bright = ensure_light_hex(accent, min_lum=135)
+        sidebar_border = blend_colors(bg, accent_bright, 0.45)
         h1 = ensure_light_hex(c['color1'], min_lum=135)
         h2 = ensure_light_hex(c['color2'], min_lum=140)
         h3 = ensure_light_hex(c['color3'], min_lum=140)
@@ -459,6 +478,7 @@ def update_obsidian(bg, fg, accent, c, bg_dark, is_dark):
         icon_col = fg
         icon_hover = "#121212"
         accent_bright = accent
+        sidebar_border = blend_colors(bg, accent_bright, 0.45)
         h1 = c['color1']
         h2 = c['color2']
         h3 = c['color3']
@@ -495,6 +515,7 @@ body, body.theme-dark, body.theme-light, :root, .theme-dark, .theme-light {{
     --color-base-60: {fg_normal} !important;
     --color-base-70: {fg_normal} !important;
     --color-base-100: #ffffff !important;
+    --sidebar-border: {sidebar_border} !important;
 
     /* Backgrounds */
     --background-primary: {bg} !important;
@@ -671,6 +692,29 @@ blockquote,
 .side-dock-ribbon {{
     background-color: var(--background-primary) !important;
     color: var(--text-normal) !important;
+}}
+
+/* Sidebar and Splitter Borders (subtle wallpaper accent border) */
+.workspace-split.mod-left-split,
+.mod-left-split {{
+    border-right: 1px solid var(--sidebar-border) !important;
+}}
+
+.workspace-split.mod-right-split,
+.mod-right-split {{
+    border-left: 1px solid var(--sidebar-border) !important;
+}}
+
+.side-dock-ribbon.mod-left {{
+    border-right: 1px solid var(--sidebar-border) !important;
+}}
+
+.side-dock-ribbon.mod-right {{
+    border-left: 1px solid var(--sidebar-border) !important;
+}}
+
+.workspace-leaf-resize-handle {{
+    background-color: var(--sidebar-border) !important;
 }}
 
 /* Titlebar completely hidden */
