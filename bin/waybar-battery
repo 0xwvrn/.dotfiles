@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""
+waybar-battery: Custom Waybar provider for main and peripheral battery monitoring.
+Outputs real-time JSON with Nerd Font icons, wattage draw, health,
+and full peripheral discovery (Bluetooth earbuds/headphones, wireless mice/keyboards, UPower).
+"""
+
+import os
+import sys
+import json
+import subprocess
+import re
+
+def read_sysfs(path, default=""):
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read().strip()
+        except Exception:
+            return default
+    return default
+
+def get_main_battery():
+    base = "/sys/class/power_supply/BAT0"
+    if not os.path.exists(base):
+        # Fallback to first BAT*
+        if os.path.exists("/sys/class/power_supply"):
+            bats = [os.path.join("/sys/class/power_supply", b) for b in os.listdir("/sys/class/power_supply") if b.startswith("BAT")]
+            if bats:
+                base = bats[0]
+            else:
+                return None
+        else:
+            return None
+
+    def r(f, default=""):
+        return read_sysfs(os.path.join(base, f), default)
+
+    try:
+        cap = int(r("capacity", "0"))
+    except ValueError:
+        cap = 0
+        
+    status = r("status", "Unknown")
+    
+    # Power draw calculation in Watts
+    watts = 0.0
+    p_now = r("power_now")
+    c_now = r("current_now")
+    v_now = r("voltage_now")
+    if p_now and p_now.isdigit():
+        watts = int(p_now) / 1e6
+    elif c_now and v_now and c_now.isdigit() and v_now.isdigit():
+        watts = (int(c_now) / 1e6) * (int(v_now) / 1e6)
+
+    # Battery Health Calculation (Full Design vs Actual Full)
+    energy_full = r("energy_full") or r("charge_full")
+    energy_design = r("energy_full_design") or r("charge_full_design")
+    health = 0.0
+    if energy_full and energy_design and energy_design.isdigit() and int(energy_design) > 0:
+        health = (int(energy_full) / int(energy_design)) * 100.0
+
+    # Remaining time estimation
+    energy_now = r("energy_now") or r("charge_now")
+    time_str = ""
+    if watts > 0.2 and energy_now and energy_now.isdigit():
+        e_wh = int(energy_now) / 1e6
+        if status.lower() == "discharging":
+            hrs = e_wh / watts
+            h = int(hrs)
+            m = int((hrs - h) * 60)
+            time_str = f"{h}h {m:02d}m remaining"
+        elif status.lower() == "charging" and energy_full and energy_full.isdigit():
+            rem_wh = (int(energy_full) - int(energy_now)) / 1e6
+            if rem_wh > 0:
+                hrs = rem_wh / watts
+                h = int(hrs)
+                m = int((hrs - h) * 60)
+                time_str = f"{h}h {m:02d}m until full"
+
+    cycles = r("cycle_count", "")
+    ac_online = read_sysfs("/sys/class/power_supply/AC/online", "0") == "1"
+
+    # Select Nerd Font battery icon based on charge tier
+    icons = ["󰂃", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
+    idx = min(10, max(0, cap // 10))
+    icon = icons[idx]
+
+    if status.lower() == "charging":
+        icon = "󰂄"
+    elif status.lower() == "full" or (ac_online and cap >= 98):
+        icon = ""
+
+    return {
+        "capacity": cap,
+        "status": status,
+        "icon": icon,
+        "watts": watts,
+        "health": health,
+        "time_str": time_str,
+        "cycles": cycles,
+        "ac_online": ac_online
+    }
+
+def get_peripherals():
+    peripherals = {}
+
+    # 1. Inspect direct sysfs wireless peripherals (Logitech Unifying/Lightspeed, Razer, etc.)
+    base_ps = "/sys/class/power_supply"
+    if os.path.exists(base_ps):
+        for d in os.listdir(base_ps):
+            if d.startswith(("BAT", "AC")):
+                continue
+            dev_path = os.path.join(base_ps, d)
+            cap_file = os.path.join(dev_path, "capacity")
+            model_file = os.path.join(dev_path, "model_name")
+            if os.path.exists(cap_file):
+                try:
+                    cap = open(cap_file).read().strip()
+                    name = open(model_file).read().strip() if os.path.exists(model_file) else d
+                    icon = "󰍽" if "mouse" in name.lower() or "mouse" in d.lower() else "󰌌"
+                    peripherals[name] = {"cap": f"{cap}%", "icon": icon}
+                except Exception:
+                    pass
+
+    # 2. Inspect connected Bluetooth devices via bluetoothctl
+    try:
+        bt_out = subprocess.check_output(["bluetoothctl", "devices", "Connected"], text=True, stderr=subprocess.DEVNULL)
+        for line in bt_out.strip().splitlines():
+            parts = line.split(maxsplit=2)
+            if len(parts) >= 3:
+                mac, name = parts[1], parts[2]
+                info = subprocess.check_output(["bluetoothctl", "info", mac], text=True, stderr=subprocess.DEVNULL)
+                bat_m = re.search(r"Battery Percentage:.*\((\d+)\)", info)
+                
+                # Determine device type icon
+                info_lower = info.lower()
+                icon = "󰂯"
+                if any(k in info_lower for k in ["headset", "audio", "headphone", "buds", "earbud", "airpod"]):
+                    icon = "󰥉"
+                elif "mouse" in info_lower:
+                    icon = "󰍽"
+                elif "keyboard" in info_lower:
+                    icon = "󰌌"
+                elif "gamepad" in info_lower or "controller" in info_lower:
+                    icon = "󰊴"
+
+                pct = f"{bat_m.group(1)}%" if bat_m else "Connected"
+                peripherals[name] = {"cap": pct, "icon": icon}
+    except Exception:
+        pass
+
+    # 3. Inspect UPower for any peripheral devices not yet captured
+    try:
+        up_out = subprocess.check_output(["upower", "-e"], text=True, stderr=subprocess.DEVNULL)
+        for line in up_out.strip().splitlines():
+            if any(k in line.lower() for k in ["mouse", "keyboard", "headset", "headphone", "gaming", "controller"]):
+                info = subprocess.check_output(["upower", "-i", line], text=True, stderr=subprocess.DEVNULL)
+                model_m = re.search(r"model:\s*(.+)", info)
+                pct_m = re.search(r"percentage:\s*(\d+)%", info)
+                if model_m:
+                    model = model_m.group(1).strip()
+                    if model not in peripherals:
+                        pct = f"{pct_m.group(1)}%" if pct_m else "Connected"
+                        icon = "󰥉" if "headset" in line.lower() else "󰍽"
+                        peripherals[model] = {"cap": pct, "icon": icon}
+    except Exception:
+        pass
+
+    return peripherals
+
+def main():
+    bat = get_main_battery()
+    if not bat:
+        print(json.dumps({"text": "N/A", "tooltip": "No battery found", "class": "unknown"}))
+        return
+
+    peripherals = get_peripherals()
+
+    # Build comprehensive tooltip
+    tooltip_lines = [
+        f"󰁹 Main Battery: {bat['capacity']}% [{bat['status']}]"
+    ]
+
+    details = []
+    if bat['watts'] > 0.1:
+        details.append(f"{bat['watts']:.1f} W")
+    if bat['time_str']:
+        details.append(bat['time_str'])
+    if details:
+        tooltip_lines.append(f"Power: {' · '.join(details)}")
+
+    health_details = []
+    if bat['health'] > 0:
+        health_details.append(f"Health: {bat['health']:.1f}%")
+    if bat['cycles']:
+        health_details.append(f"{bat['cycles']} cycles")
+    if health_details:
+        tooltip_lines.append(" · ".join(health_details))
+
+    tooltip_lines.append("")
+    tooltip_lines.append("── Connected Peripherals ──")
+    if peripherals:
+        for name, data in peripherals.items():
+            tooltip_lines.append(f"{data['icon']} {name}: {data['cap']}")
+    else:
+        tooltip_lines.append("None connected")
+
+    # CSS status class
+    status_class = bat["status"].lower()
+    if bat["capacity"] <= 15:
+        status_class += " critical"
+    elif bat["capacity"] <= 30:
+        status_class += " warning"
+
+    output = {
+        "text": f"{bat['capacity']}% {bat['icon']}",
+        "tooltip": "\n".join(tooltip_lines),
+        "class": status_class,
+        "percentage": bat["capacity"]
+    }
+
+    print(json.dumps(output))
+
+if __name__ == "__main__":
+    main()

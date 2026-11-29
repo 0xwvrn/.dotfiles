@@ -21,7 +21,7 @@ cd ~/.dotfiles
 - **Battery Health TUI:** Built-in curses-based hardware health monitor (`battery-health` / `bat-health`) tracking degradation, cycle count, real-time wattage discharge, and design vs actual capacity.
 - **Proton VPN Manager:** Interactive terminal manager (`vpn` / `proton`) with `fzf` and `pywal` theming. Supports instant connect/disconnect, country browser, P2P/random servers, process killing (`pkill -9`), and service restarting (`systemctl restart`).
 - **Waybar Integration:**
-  - Real-time battery status with 5-second polling and click-to-open Battery Health TUI.
+  - Real-time battery status (`custom/battery`) with 5-second polling, click-to-open Battery Health TUI, and hover tooltip listing both internal laptop battery metrics (wattage, time remaining, cycles, health) and connected peripheral batteries (Bluetooth earbuds/headphones, wireless mice/keyboards, and UPower devices).
   - Proton VPN country indicator (`custom/vpn`) displaying active 2-letter country nodes (`NL`, `US`, `CH`) and click-to-open `vpn` manager.
   - Pinned Wi-Fi module (`wlan0`) ensuring VPN tunnel interfaces never mask active SSID.
 - **Swaylock Battery Pre-Render:** Lockscreen background dynamically pre-renders live battery health and charging metrics prior to locking.

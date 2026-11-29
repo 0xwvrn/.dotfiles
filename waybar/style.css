@@ -55,7 +55,7 @@ window#waybar {
 }
 
 /* Base spacing for all right and status modules */
-#clock, #battery, #cpu, #memory, #network, #custom-vpn, #pulseaudio, #tray {
+#clock, #battery, #custom-battery, #cpu, #memory, #network, #custom-vpn, #pulseaudio, #tray {
     padding: 0 6px;
     margin: 0 2px;
 }
@@ -107,19 +107,19 @@ window#waybar {
     color: @color1;
 }
 
-#battery {
+#battery, #custom-battery {
     color: @color2;
 }
 
-#battery.charging {
+#battery.charging, #custom-battery.charging {
     color: @color2;
 }
 
-#battery.warning {
+#battery.warning, #custom-battery.warning {
     color: @color3;
 }
 
-#battery.critical {
+#battery.critical, #custom-battery.critical {
     color: @color1;
 }
 
