@@ -55,6 +55,20 @@ select_with_carousel() {
     local conf_dir="/tmp/imv_carousel_conf_$$"
     mkdir -p "$conf_dir/imv"
 
+    # Preview cache directory for instantaneous zero-latency browsing
+    local preview_dir="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper_previews"
+    mkdir -p "$preview_dir"
+
+    # Incrementally update downscaled previews in parallel (runs in ~20ms when cached)
+    find "$WALLPAPER_DIR" -maxdepth 1 -type f \( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \) | \
+        xargs -P 4 -I {} bash -c '
+            src="$1"
+            dst="$2/${src##*/}"
+            if [ ! -f "$dst" ] || [ "$src" -nt "$dst" ]; then
+                magick "$src" -resize 960x540\> -quality 85 "$dst" 2>/dev/null || true
+            fi
+        ' _ "{}" "$preview_dir"
+
     # Pywal dynamic colors for imv overlay (instant sed lookup in <1ms)
     local bg_hex="161612"
     local fg_hex="eeeeea"
@@ -81,8 +95,8 @@ j = next
 n = next
 i = overlay
 <Tab> = scaling next
-<space> = exec swaymsg "output * bg '\$imv_current_file' fill"
-<Return> = exec echo "\$imv_current_file" > "$sel_file"; quit
+<space> = exec bash -c 'swaymsg "output * bg \\"\$1/\${2##*/}\\" fill"' _ "$WALLPAPER_DIR" "\$imv_current_file"
+<Return> = exec bash -c 'echo "\$1/\${2##*/}" > "$sel_file"' _ "$WALLPAPER_DIR" "\$imv_current_file"; quit
 q = quit
 <Escape> = quit
 EOF
@@ -96,14 +110,31 @@ EOF
         exit 1
     fi
 
+    # Build preview list mapped 1-to-1 to originals
+    local preview_list=()
+    for orig in "${IMAGES[@]}"; do
+        local fname="${orig##*/}"
+        local prev="$preview_dir/$fname"
+        if [ -f "$prev" ]; then
+            preview_list+=("$prev")
+        else
+            preview_list+=("$orig")
+        fi
+    done
+
     # Determine start image: current wallpaper if in list
     local start_args=()
-    if [ -n "$original_wal" ] && [ -f "$original_wal" ]; then
-        start_args+=("-n" "$original_wal")
+    if [ -n "$original_wal" ]; then
+        local orig_prev="$preview_dir/${original_wal##*/}"
+        if [ -f "$orig_prev" ]; then
+            start_args+=("-n" "$orig_prev")
+        elif [ -f "$original_wal" ]; then
+            start_args+=("-n" "$original_wal")
+        fi
     fi
 
     # Run imv in foreground as centered floating window
-    XDG_CONFIG_HOME="$conf_dir" imv -i "wallpaper-carousel" "${start_args[@]}" "${IMAGES[@]}" >/dev/null 2>&1 || true
+    XDG_CONFIG_HOME="$conf_dir" imv -i "wallpaper-carousel" "${start_args[@]}" "${preview_list[@]}" >/dev/null 2>&1 || true
 
     rm -rf "$conf_dir"
 
