@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # vpn: Minimal, fast terminal Proton VPN Manager using fzf and pywal
-# Provides quick connect/disconnect, country switching, process killing & daemon restart
+# Provides quick connect/disconnect, country switching, daemon management & process termination
 
 set -e
 
@@ -26,19 +26,75 @@ COUNTRY_CACHE="${CACHE_DIR}/protonvpn_countries.txt"
 # Ensure country list is cached for instant opening
 ensure_country_cache() {
     mkdir -p "$CACHE_DIR"
-    # If cache doesn't exist or is older than 7 days, regenerate
     if [ ! -f "$COUNTRY_CACHE" ] || [ "$(find "$COUNTRY_CACHE" -mtime +7 2>/dev/null)" ]; then
-        echo "Updating Proton VPN country cache in background..."
-        protonvpn countries list 2>/dev/null | awk 'NR>2 && NF>=2 {
-            code = $NF;
-            $NF = "";
-            sub(/[ \t]+$/, "");
-            printf "%-6s │ %s\n", code, $0
-        }' > "${COUNTRY_CACHE}.tmp" 2>/dev/null && mv "${COUNTRY_CACHE}.tmp" "$COUNTRY_CACHE" || true
+        if systemctl is-active --quiet proton.VPN.service 2>/dev/null; then
+            protonvpn countries list 2>/dev/null | awk 'NR>2 && NF>=2 {
+                code = $NF;
+                $NF = "";
+                sub(/[ \t]+$/, "");
+                printf "%-6s │ %s\n", code, $0
+            }' > "${COUNTRY_CACHE}.tmp" 2>/dev/null && mv "${COUNTRY_CACHE}.tmp" "$COUNTRY_CACHE" || true
+        fi
+    fi
+}
+
+is_daemon_active() {
+    systemctl is-active --quiet proton.VPN.service 2>/dev/null
+}
+
+ensure_daemon_running() {
+    if ! is_daemon_active; then
+        echo "Proton VPN daemon is stopped. Starting daemon service..."
+        sudo systemctl start proton.VPN.service
+        sleep 1.5
+    fi
+}
+
+start_daemon() {
+    echo "Starting proton.VPN.service..."
+    sudo systemctl start proton.VPN.service
+    sleep 1
+    if is_daemon_active; then
+        echo "✓ Proton VPN daemon started successfully."
+    else
+        echo "⚠ Failed to start proton.VPN.service."
+    fi
+}
+
+stop_daemon() {
+    echo "Disconnecting active VPN tunnel..."
+    protonvpn disconnect 2>/dev/null || true
+
+    echo "Stopping proton.VPN.service to free memory..."
+    sudo systemctl stop proton.VPN.service
+
+    # Clean any lingering tunnel interfaces
+    while read -r conn; do
+        if [ -n "$conn" ]; then
+            nmcli connection down "$conn" 2>/dev/null || true
+        fi
+    done < <(nmcli -t -f NAME connection show --active 2>/dev/null | grep -E '^ProtonVPN|^pvpn' || true)
+
+    echo "✓ Proton VPN daemon stopped (memory reclaimed)."
+}
+
+restart_daemon() {
+    echo "Restarting proton.VPN.service..."
+    sudo systemctl restart proton.VPN.service
+    sleep 1
+    if is_daemon_active; then
+        echo "✓ Proton VPN daemon is active."
+    else
+        echo "⚠ Warning: proton.VPN.service failed to restart."
     fi
 }
 
 get_vpn_status_summary() {
+    if ! is_daemon_active; then
+        echo "Service Stopped [Offline]"
+        return
+    fi
+
     local cc
     cc=$(nmcli -t -f NAME connection show --active 2>/dev/null | grep -oP '^ProtonVPN \K[A-Z]{2}' | head -n 1)
     if [ -n "$cc" ]; then
@@ -46,17 +102,12 @@ get_vpn_status_summary() {
         return
     fi
 
-    local daemon_active="Active"
-    if ! systemctl is-active --quiet proton.VPN.service 2>/dev/null; then
-        daemon_active="Inactive"
-    fi
-
     local cli_status
     cli_status=$(protonvpn status 2>/dev/null | grep -i "Status:" | head -n 1 | cut -d: -f2 | xargs || true)
     if [ -n "$cli_status" ] && [ "$cli_status" != "Disconnected" ]; then
         echo "$cli_status"
     else
-        echo "Disconnected [Daemon: ${daemon_active}]"
+        echo "Disconnected [Daemon: Running]"
     fi
 }
 
@@ -76,44 +127,28 @@ fzf_menu() {
 }
 
 kill_vpn() {
-    echo "Stopping any active Proton VPN connections..."
+    echo "Disconnecting active Proton VPN connections..."
     protonvpn disconnect 2>/dev/null || true
 
-    echo "Terminating Proton VPN daemon processes..."
-    if command -v sudo >/dev/null 2>&1; then
-        sudo pkill -9 -f "proton.vpn.daemon" 2>/dev/null || true
-    else
-        pkill -9 -f "proton.vpn.daemon" 2>/dev/null || true
-    fi
+    echo "Stopping proton.VPN.service..."
+    sudo systemctl stop proton.VPN.service 2>/dev/null || true
+    sudo pkill -9 -f "proton.vpn.daemon" 2>/dev/null || true
     pkill -9 -f "protonvpn" 2>/dev/null || true
 
-    echo "Cleaning up lingering VPN network interfaces and tunnels..."
+    echo "Cleaning up lingering VPN network interfaces and routes..."
     while read -r conn; do
         if [ -n "$conn" ]; then
             nmcli connection down "$conn" 2>/dev/null || true
         fi
     done < <(nmcli -t -f NAME connection show --active 2>/dev/null | grep -E '^ProtonVPN|^pvpn' || true)
 
-    echo "✓ Proton VPN processes terminated and routing cleaned."
-}
-
-restart_service() {
-    echo "Restarting proton.VPN.service..."
-    if command -v sudo >/dev/null 2>&1; then
-        sudo systemctl restart proton.VPN.service || systemctl restart proton.VPN.service
-    else
-        systemctl restart proton.VPN.service
-    fi
-    sleep 1
-    if systemctl is-active --quiet proton.VPN.service 2>/dev/null; then
-        echo "✓ Proton VPN daemon is active."
-    else
-        echo "⚠ Warning: proton.VPN.service failed to restart."
-    fi
+    echo "✓ Proton VPN daemon stopped and tunnels purged."
 }
 
 select_country_and_connect() {
+    ensure_daemon_running
     ensure_country_cache
+
     if [ ! -s "$COUNTRY_CACHE" ]; then
         echo "Fetching available countries from Proton VPN..."
         protonvpn countries list 2>/dev/null | awk 'NR>2 && NF>=2 {
@@ -144,18 +179,23 @@ show_full_status() {
     echo "════════════════════════════════════════════════════════════"
     echo " Proton VPN Connection Details & Status"
     echo "════════════════════════════════════════════════════════════"
-    protonvpn status || true
+    if is_daemon_active; then
+        protonvpn status || true
+    else
+        echo "Status: Daemon service is currently stopped (OFF)."
+    fi
     echo ""
-    echo "── System Service Status ───────────────────────────────────"
+    echo "── Systemd Service Status ──────────────────────────────────"
     systemctl status proton.VPN.service --no-pager 2>/dev/null || true
     echo "════════════════════════════════════════════════════════════"
     read -rp "Press Enter to return to menu..." _
 }
 
-# CLI direct commands (e.g. `vpn on`, `vpn off`, `vpn kill`, `vpn restart`, `vpn country US`)
+# CLI direct commands
 if [ $# -gt 0 ]; then
     case "$1" in
         on|connect)
+            ensure_daemon_running
             if [ -n "$2" ]; then
                 protonvpn connect --country "$2"
             else
@@ -167,16 +207,37 @@ if [ $# -gt 0 ]; then
             protonvpn disconnect
             exit 0
             ;;
+        daemon)
+            case "$2" in
+                start)
+                    start_daemon
+                    ;;
+                stop)
+                    stop_daemon
+                    ;;
+                restart)
+                    restart_daemon
+                    ;;
+                status)
+                    systemctl status proton.VPN.service --no-pager
+                    ;;
+                *)
+                    echo "Usage: vpn daemon [start|stop|restart|status]"
+                    ;;
+            esac
+            exit 0
+            ;;
         kill)
             kill_vpn
             exit 0
             ;;
         restart)
-            restart_service
+            restart_daemon
             exit 0
             ;;
         country)
             if [ -n "$2" ]; then
+                ensure_daemon_running
                 protonvpn connect --country "$2"
             else
                 select_country_and_connect
@@ -184,15 +245,21 @@ if [ $# -gt 0 ]; then
             exit 0
             ;;
         p2p)
+            ensure_daemon_running
             protonvpn connect --p2p
             exit 0
             ;;
         random)
+            ensure_daemon_running
             protonvpn connect --random
             exit 0
             ;;
         status)
-            protonvpn status
+            if is_daemon_active; then
+                protonvpn status
+            else
+                echo "Status: Service Stopped (Daemon is offline)"
+            fi
             exit 0
             ;;
         -h|--help)
@@ -202,12 +269,14 @@ if [ $# -gt 0 ]; then
             echo "  vpn                      Open interactive FZF VPN manager"
             echo ""
             echo "Commands:"
-            echo "  vpn on [COUNTRY]         Connect to fastest server (or specified country code)"
+            echo "  vpn on [COUNTRY]         Connect to fastest server (auto-starts daemon if stopped)"
             echo "  vpn off                  Disconnect active VPN tunnel"
+            echo "  vpn daemon start         Start proton.VPN.service daemon"
+            echo "  vpn daemon stop          Stop daemon service and reclaim 284MB RAM"
             echo "  vpn country [CODE]       Interactive country picker or connect to country code"
             echo "  vpn p2p                  Connect to fastest P2P server"
             echo "  vpn random               Connect to random server"
-            echo "  vpn kill                 Force kill all Proton processes and restore routing"
+            echo "  vpn kill                 Terminate Proton processes, stop service, and clear tunnels"
             echo "  vpn restart              Restart proton.VPN.service daemon"
             echo "  vpn status               Display current connection status"
             exit 0
@@ -224,6 +293,7 @@ ensure_country_cache &
 
 while true; do
     status_summary=$(get_vpn_status_summary)
+    daemon_running=$(is_daemon_active && echo "yes" || echo "no")
     is_connected=false
     if [[ "$status_summary" =~ ^Connected ]]; then
         is_connected=true
@@ -231,9 +301,11 @@ while true; do
 
     actions=""
     if [ "$is_connected" = true ]; then
-        actions="󰌾  [Toggle VPN: Disconnect]\n󰑐  [↻] Reconnect to Fastest Server\n󰈙  Connect to Country...\n󰇚  Connect to P2P Server\n󰒭  Connect to Random Server\n󰋼  View Detailed Connection Info\n󰜉  Restart VPN Service (systemctl restart)\n󰅚  Force Kill ProtonVPN Process & Clear Tunnels\n󰅚  Exit"
+        actions="󰌾  [Toggle VPN: Disconnect]\n󰑐  [↻] Reconnect to Fastest Server\n󰈙  Connect to Country...\n󰇚  Connect to P2P Server\n󰒭  Connect to Random Server\n󰋼  View Detailed Connection Info\n󰐥  Stop Daemon Service (Reclaim 284MB RAM)\n󰜉  Restart VPN Service (systemctl restart)\n󰅚  Force Kill ProtonVPN & Clear Tunnels\n󰅚  Exit"
+    elif [ "$daemon_running" = "yes" ]; then
+        actions="󰌾  [Toggle VPN: Connect to Fastest]\n󰈙  Connect to Country...\n󰇚  Connect to P2P Server\n󰒭  Connect to Random Server\n󰋼  View Detailed Connection Info\n󰐥  Stop Daemon Service (Reclaim 284MB RAM)\n󰜉  Restart VPN Service (systemctl restart)\n󰅚  Force Kill ProtonVPN & Clear Tunnels\n󰅚  Exit"
     else
-        actions="󰌾  [Toggle VPN: Connect to Fastest]\n󰈙  Connect to Country...\n󰇚  Connect to P2P Server\n󰒭  Connect to Random Server\n󰋼  View Detailed Connection Info\n󰜉  Restart VPN Service (systemctl restart)\n󰅚  Force Kill ProtonVPN Process & Clear Tunnels\n󰅚  Exit"
+        actions="󰐥  [Start Daemon Service]\n󰌾  Connect to Fastest (Auto-starts daemon)\n󰈙  Connect to Country...\n󰋼  View Detailed Connection Info\n󰅚  Exit"
     fi
 
     header="Proton VPN Manager (Status: ${status_summary}) | Enter: Select | ESC: Quit"
@@ -247,12 +319,14 @@ while true; do
             protonvpn disconnect || true
             sleep 1
             ;;
-        *"[Toggle VPN: Connect to Fastest]"*)
+        *"[Toggle VPN: Connect to Fastest]"*|*"Connect to Fastest (Auto-starts daemon)"*)
+            ensure_daemon_running
             echo "Connecting to fastest Proton VPN server..."
             protonvpn connect || true
             read -rp "Press Enter to return to menu..." _
             ;;
         *"Reconnect to Fastest Server"*)
+            ensure_daemon_running
             echo "Reconnecting to fastest Proton VPN server..."
             protonvpn disconnect 2>/dev/null || true
             protonvpn connect || true
@@ -262,11 +336,13 @@ while true; do
             select_country_and_connect
             ;;
         *"Connect to P2P Server"*)
+            ensure_daemon_running
             echo "Connecting to P2P-optimized Proton VPN server..."
             protonvpn connect --p2p || true
             read -rp "Press Enter to return to menu..." _
             ;;
         *"Connect to Random Server"*)
+            ensure_daemon_running
             echo "Connecting to random Proton VPN server..."
             protonvpn connect --random || true
             read -rp "Press Enter to return to menu..." _
@@ -274,11 +350,19 @@ while true; do
         *"View Detailed Connection Info"*)
             show_full_status
             ;;
-        *"Restart VPN Service"*)
-            restart_service
+        *"Start Daemon Service"*)
+            start_daemon
             read -rp "Press Enter to return to menu..." _
             ;;
-        *"Force Kill ProtonVPN Process"*)
+        *"Stop Daemon Service"*)
+            stop_daemon
+            read -rp "Press Enter to return to menu..." _
+            ;;
+        *"Restart VPN Service"*)
+            restart_daemon
+            read -rp "Press Enter to return to menu..." _
+            ;;
+        *"Force Kill ProtonVPN"*)
             kill_vpn
             read -rp "Press Enter to return to menu..." _
             ;;
