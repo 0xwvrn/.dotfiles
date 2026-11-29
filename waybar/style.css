@@ -4,7 +4,7 @@
     border: none;
     border-radius: 0px;
     font-family: "Hack", monospace;
-    font-size: 12px;
+    font-size: 11px;
     min-height: 0;
     color: @foreground;
 }
@@ -14,13 +14,13 @@ window#waybar {
     background: @background;
 }
 
-#workspaces, #clock, #custom-music, #mpris, #window { 
-    font-weight: 800;
+#workspaces, #clock, #mpris, #window { 
+    font-weight: 700;
 }
 
 /* Workspace Buttons */
 #workspaces button {
-    padding: 0 6px;
+    padding: 0 5px;
     background: transparent;
     border-radius: 0;
 }
@@ -50,38 +50,29 @@ window#waybar {
 #mode {
     background-color: @color1;
     color: @foreground;
-}
-
-#clock, #battery, #cpu, #memory, #network, #custom-vpn, #pulseaudio, #tray, #mode, #idle_inhibitor {
     padding: 0 8px;
-    margin: 0 4px;
+    font-weight: 700;
 }
 
-#idle_inhibitor {
-    padding: 0 10px;
+/* Base spacing for all right and status modules */
+#clock, #battery, #cpu, #memory, #network, #custom-vpn, #pulseaudio, #tray {
+    padding: 0 6px;
+    margin: 0 2px;
 }
 
-#idle_inhibitor.activated {
-    background-color: @color4;
-    color: @background;
-}
-
-#custom-music, #mpris {
+#mpris {
     color: @color2;
-    margin: 0 15px;
-    padding: 0 12px;
-    border-bottom: 2px solid @color2;
+    margin: 0 10px;
+    padding: 0 8px;
 }
 
 #mpris.paused {
     color: @color8;
-    border-bottom: 2px solid @color8;
 }
 
 #clock {
-    margin: 0;
     color: @color3;
-    border-bottom: 2px solid @color3;
+    font-weight: 700;
 }
 
 #cpu {
@@ -96,14 +87,16 @@ window#waybar {
     color: @color4;
 }
 
+#network.disconnected {
+    color: @color1;
+}
+
 #custom-vpn {
     color: @color3;
     font-weight: 800;
-}
-
-#network.disconnected {
-    color: @color1;
-    border-bottom: 2px solid @color1;
+    background: rgba(255, 255, 255, 0.08);
+    padding: 0 6px;
+    border-radius: 2px;
 }
 
 #pulseaudio {
@@ -111,12 +104,14 @@ window#waybar {
 }
 
 #pulseaudio.muted {
-    padding: 0 20px;
     color: @color1;
-    border-bottom: 2px solid @color1;
 }
 
 #battery {
+    color: @color2;
+}
+
+#battery.charging {
     color: @color2;
 }
 
@@ -126,4 +121,15 @@ window#waybar {
 
 #battery.critical {
     color: @color1;
+}
+
+tooltip {
+    background: @background;
+    border: 1px solid @color4;
+}
+
+tooltip label {
+    color: @foreground;
+    font-family: "Hack", monospace;
+    font-size: 11px;
 }

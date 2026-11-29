@@ -12,10 +12,10 @@
         "format": "{player_icon} {dynamic}",
         "format-paused": "{status_icon} <i>{dynamic}</i>",
         "format-stopped": "",
-        "dynamic-order": ["artist", "title"],
+        "dynamic-order": ["title", "artist"],
         "dynamic-importance-order": ["title", "artist"],
         "dynamic-separator": " — ",
-        "dynamic-len": 40,
+        "dynamic-len": 24,
         "player-icons": {
             "default": "󰎆"
         },
@@ -44,8 +44,6 @@
             "default": ""
         }
     },
-
-
     "sway/mode": {
         "format": "<span style=\"italic\">{}</span>"
     },
@@ -54,37 +52,47 @@
         "spacing": 5
     },
     "clock": {
-        // Human Friendly
-        "format": "{:%A, %B %d at %I:%M %p}",
-        // 24hr Robot Friendly
-        "format-alt": "{:%Y-%m-%d - %H:%M}"
+        "format": "{:%a %b %d  %H:%M}",
+        "format-alt": "{:%A, %B %d, %Y  %I:%M %p}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>",
+        "calendar": {
+            "mode": "month",
+            "mode-mon-col": 3,
+            "weeks-pos": "right",
+            "on-scroll": 1
+        }
     },
     "cpu": {
+        "interval": 2,
         "format": "{usage}% ",
-        "on-click": "kitty --app-id tui-monitor -e htop"
+        "tooltip": true,
+        "on-click": "kitty --app-id tui-monitor -e btm"
     },
-
     "memory": {
-        "interval": 30,
-        "format": "{used:0.1f}/{total:0.1f}G "
+        "interval": 5,
+        "format": "{used:0.1f}G ",
+        "tooltip-format": "RAM: {used:0.1f}GiB / {total:0.1f}GiB ({percentage}%)\nSwap: {swapUsed:0.1f}GiB / {swapTotal:0.1f}GiB"
     },
-
     "network": {
         "interface": "wlan0",
-        "format-wifi": "{essid} ({signalStrength}%) ",
-        "format-ethernet": "{ifname}: {ipaddr} ",
-        "format-disconnected": "Disconnected ⚠",
+        "format-wifi": "{essid} ",
+        "format-ethernet": "{ipaddr} ",
+        "format-disconnected": "󰤮",
+        "max-length": 15,
+        "tooltip-format-wifi": "{essid} ({signalStrength}%)\nIP: {ipaddr}\nFreq: {frequency}MHz",
+        "tooltip-format-ethernet": "Ethernet: {ipaddr}",
+        "tooltip-format-disconnected": "Wi-Fi Disconnected",
         "on-click": "~/.local/bin/rofi-wifi-menu"
     },
     "pulseaudio": {
-        //"scroll-step": 1,
-        "format": "{volume}% {icon}",
-        "format-bluetooth": "{volume}% {icon}",
-        "format-muted": "",
+        "format": "{icon} {volume}%",
+        "format-bluetooth": "{icon} {volume}%",
+        "format-muted": "󰝟",
         "format-icons": {
             "headphones": "",
-            "default": ["", ""]
+            "default": ["", "", ""]
         },
+        "scroll-step": 5,
         "on-click": "pavucontrol"
     },
     "custom/vpn": {
