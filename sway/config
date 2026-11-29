@@ -376,6 +376,10 @@ bindsym $super+r mode "resize"
     bindsym $mod+Shift+n exec ~/.local/bin/rofi-wifi-menu
     bindsym $super+Shift+n exec ~/.local/bin/rofi-wifi-menu
 
+    # Proton VPN Manager
+    bindsym $mod+Shift+v exec kitty --app-id tui-vpn -e vpn
+    bindsym $super+Shift+v exec kitty --app-id tui-vpn -e vpn
+
     # Minimal TUI System Settings
     bindsym $mod+comma exec kitty --app-id tui-settings -e ~/.local/bin/settings
     bindsym $super+comma exec kitty --app-id tui-settings -e ~/.local/bin/settings

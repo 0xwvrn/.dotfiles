@@ -79,6 +79,7 @@
 | `Super / Alt + c` | **Clipboard History** | Fuzzy searchable clipboard manager (`cliphist`) |
 | `Super / Alt + ,` (comma) | **Settings & Control** | TUI settings manager (wallpaper, power, disks) |
 | `Super / Alt + Shift + n` | **Wi-Fi Menu** | Interactive Rofi Wi-Fi selector |
+| `Super / Alt + Shift + v` | **Proton VPN** | Floating Proton VPN Manager TUI (`vpn`) |
 | `Super / Alt + Shift + w` | **Select Wallpaper** | Rofi visual wallpaper picker |
 | `Super / Alt + Ctrl + w` | **Random Wallpaper** | Instant wallpaper & theme shuffle |
 | `Super / Alt + Shift + r` | **Reload Sway** | Refresh and re-read Sway configuration |

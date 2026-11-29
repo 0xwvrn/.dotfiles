@@ -57,6 +57,7 @@ cd ~/.dotfiles
 - `$mod + Shift + a` — Toggle audio player scratchpad
 - `$mod + c` — Searchable clipboard history (`cliphist`)
 - `$mod + Shift + n` — Rofi Wi-Fi selector
+- `$mod + Shift + v` — Floating Proton VPN manager (`vpn`)
 - `$mod + Shift + w` — Interactive wallpaper picker
 - `$mod + Ctrl + w` — Random wallpaper & color reload
 - `$mod + m` — Power / exit session menu
