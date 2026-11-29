@@ -45,6 +45,22 @@ get_bt_status() {
     fi
 }
 
+get_vpn_status() {
+    local cc
+    cc=$(nmcli -t -f NAME connection show --active 2>/dev/null | grep -oP '^ProtonVPN \K[A-Z]{2}' | head -n 1)
+    if [ -n "$cc" ]; then
+        echo "Connected ($cc)"
+    else
+        local st
+        st=$(protonvpn status 2>/dev/null | grep -i "Status:" | cut -d: -f2 | xargs || true)
+        if [ -n "$st" ] && [ "$st" != "Disconnected" ]; then
+            echo "$st"
+        else
+            echo "Disconnected"
+        fi
+    fi
+}
+
 get_volume_status() {
     local v
     v=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true)
@@ -118,6 +134,12 @@ manage_wifi() {
 manage_bluetooth() {
     if [ -x "$HOME/.local/bin/bt" ]; then
         "$HOME/.local/bin/bt" || true
+    fi
+}
+
+manage_vpn() {
+    if [ -x "$HOME/.local/bin/vpn" ]; then
+        "$HOME/.local/bin/vpn" || true
     fi
 }
 
@@ -344,6 +366,8 @@ main_loop() {
         wifi_s=$(get_wifi_status)
         local bt_s
         bt_s=$(get_bt_status)
+        local vpn_s
+        vpn_s=$(get_vpn_status)
         local vol_s
         vol_s=$(get_volume_status)
         local bright_s
@@ -356,9 +380,10 @@ main_loop() {
         disk_s=$(get_disk_status)
 
         local menu_items
-        menu_items=$(printf "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s" \
+        menu_items=$(printf "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s" \
             "󰖩  Wi-Fi Networks        →  $wifi_s" \
             "󰂯  Bluetooth Devices     →  $bt_s" \
+            "󰖂  Proton VPN            →  $vpn_s" \
             "  Volume & Audio        →  $vol_s" \
             "󰃠  Screen Brightness     →  $bright_s" \
             "󰁹  Battery & Power       →  $bat_s" \
@@ -381,6 +406,9 @@ main_loop() {
                 ;;
             *"Bluetooth Devices"*)
                 manage_bluetooth
+                ;;
+            *"Proton VPN"*)
+                manage_vpn
                 ;;
             *"Volume & Audio"*)
                 manage_volume

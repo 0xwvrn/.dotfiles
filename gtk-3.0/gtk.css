@@ -1,18 +1,18 @@
 /* Pywal dynamic theme for GTK 3 & 4 */
-@define-color theme_bg_color #201812;
-@define-color theme_fg_color #f9ecd8;
-@define-color theme_base_color #201812;
-@define-color theme_text_color #f9ecd8;
-@define-color theme_selected_bg_color #D8A76C;
-@define-color theme_selected_fg_color #121212;
-@define-color borders #FCC67C;
-@define-color sidebar_border #836641;
-@define-color headerbar_bg_color #18120d;
-@define-color headerbar_fg_color #f9ecd8;
-@define-color popover_bg_color #18120d;
-@define-color popover_fg_color #f9ecd8;
-@define-color view_bg_color #201812;
-@define-color view_fg_color #f9ecd8;
+@define-color theme_bg_color #161612;
+@define-color theme_fg_color #eeeeea;
+@define-color theme_base_color #161612;
+@define-color theme_text_color #eeeeea;
+@define-color theme_selected_bg_color #456B7D;
+@define-color theme_selected_fg_color #ffffff;
+@define-color borders #517382;
+@define-color sidebar_border #303f44;
+@define-color headerbar_bg_color #10100d;
+@define-color headerbar_fg_color #eeeeea;
+@define-color popover_bg_color #10100d;
+@define-color popover_fg_color #eeeeea;
+@define-color view_bg_color #161612;
+@define-color view_fg_color #eeeeea;
 
 /* Sharp rectangular aesthetic (0px border-radius) */
 * {

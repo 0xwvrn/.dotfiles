@@ -19,9 +19,10 @@ cd ~/.dotfiles
 - **Dynamic Pywal Theming:** Wallpapers generate terminal colors, Waybar styling, Sway borders, Rofi menus, GTK themes, and lockscreens automatically.
 - **Vim Navigation Everywhere:** Home-row motions (`h, j, k, l`) across Sway window tiling, Kitty scrolling, and Rofi application launcher menus (`Ctrl/Alt + h/j/k/l`).
 - **Battery Health TUI:** Built-in curses-based hardware health monitor (`battery-health` / `bat-health`) tracking degradation, cycle count, real-time wattage discharge, and design vs actual capacity.
+- **Proton VPN Manager:** Interactive terminal manager (`vpn` / `proton`) with `fzf` and `pywal` theming. Supports instant connect/disconnect, country browser, P2P/random servers, process killing (`pkill -9`), and service restarting (`systemctl restart`).
 - **Waybar Integration:**
   - Real-time battery status with 5-second polling and click-to-open Battery Health TUI.
-  - Proton VPN country indicator (`custom/vpn`) displaying active 2-letter country nodes (`NL`, `US`, `CH`) and connection status.
+  - Proton VPN country indicator (`custom/vpn`) displaying active 2-letter country nodes (`NL`, `US`, `CH`) and click-to-open `vpn` manager.
   - Pinned Wi-Fi module (`wlan0`) ensuring VPN tunnel interfaces never mask active SSID.
 - **Swaylock Battery Pre-Render:** Lockscreen background dynamically pre-renders live battery health and charging metrics prior to locking.
 - **MPV Auto-Organizer:** Custom Lua script (`move-watched.lua`) that automatically moves finished movies (>90% watched) into `~/Videos/Movies/watched`.
@@ -61,6 +62,7 @@ cd ~/.dotfiles
 - `$mod + m` — Power / exit session menu
 - `$mod + /` or `F1` — Interactive keybindings HUD cheat sheet
 - `battery-health` / `bat-health` — Interactive battery degradation & charge monitor
+- `vpn` / `proton` — Interactive Proton VPN manager (connect, disconnect, country select, kill, restart)
 
 ### Media & Volume Controls
 - `XF86AudioPlay` / `Pause` or `$mod + p` — Play / pause

@@ -92,7 +92,8 @@
         "interval": 5,
         "return-type": "json",
         "exec": "~/.local/bin/waybar-vpn",
-        "tooltip": true
+        "tooltip": true,
+        "on-click": "kitty --app-id tui-vpn -e vpn"
     },
     "battery": {
         "interval": 5,
