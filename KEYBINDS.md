@@ -80,7 +80,7 @@
 | `Super / Alt + ,` (comma) | **Settings & Control** | TUI settings manager (wallpaper, power, disks) |
 | `Super / Alt + Shift + n` | **Wi-Fi Menu** | Interactive Rofi Wi-Fi selector |
 | `Super / Alt + Shift + v` | **Proton VPN** | Floating Proton VPN Manager TUI (`vpn`) |
-| `Super / Alt + Shift + w` | **Select Wallpaper** | Rofi visual wallpaper picker |
+| `Super / Alt + Shift + w` | **Wallpaper Carousel** | Interactive high-res wallpaper carousel (`imv`) with live preview |
 | `Super / Alt + Ctrl + w` | **Random Wallpaper** | Instant wallpaper & theme shuffle |
 | `Super / Alt + Shift + r` | **Reload Sway** | Refresh and re-read Sway configuration |
 | `Super / Alt + Shift + b` | **Toggle Waybar** | Hide or unhide Waybar on demand |

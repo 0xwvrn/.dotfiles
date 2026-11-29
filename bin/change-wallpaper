@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # change-wallpaper: Change wallpaper and dynamically update interface colors across Sway, Waybar, Kitty, Rofi, and Dunst.
+# Supports high-resolution interactive carousel (imv) with live desktop preview and Vim motions.
 
 set -e
 
@@ -21,13 +22,107 @@ usage() {
     echo "Usage: $(basename "$0") [OPTIONS] [IMAGE_PATH]"
     echo ""
     echo "Options:"
+    echo "  -c, --carousel     Interactive visual wallpaper carousel (imv with live preview)"
+    echo "  -s, --select       Select a wallpaper (defaults to carousel if available)"
+    echo "  --rofi             Select a wallpaper using text Rofi menu"
     echo "  -r, --random       Pick a random wallpaper from ${WALLPAPER_DIR}"
-    echo "  -s, --select       Select a wallpaper using rofi menu"
     echo "  --restore          Restore the last set wallpaper & colorscheme"
     echo "  -q, --quiet        Silence notifications"
     echo "  -h, --help         Show this help message"
     echo ""
-    echo "If no arguments are provided, the interactive rofi selector is opened."
+    echo "If no arguments are provided, the interactive carousel selector is opened."
+}
+
+select_with_carousel() {
+    if ! command -v imv >/dev/null 2>&1; then
+        select_with_rofi
+        return
+    fi
+
+    if [ ! -d "$WALLPAPER_DIR" ]; then
+        echo "Error: Directory ${WALLPAPER_DIR} does not exist." >&2
+        exit 1
+    fi
+
+    local sel_file="/tmp/imv_selected_wal_$$"
+    rm -f "$sel_file"
+
+    local original_wal=""
+    if [ -f "$CURRENT_WAL_FILE" ]; then
+        original_wal=$(cat "$CURRENT_WAL_FILE")
+    fi
+
+    local conf_dir="/tmp/imv_carousel_conf_$$"
+    mkdir -p "$conf_dir/imv"
+
+    # Pywal dynamic colors for imv overlay if available
+    local bg_hex="161612"
+    local fg_hex="ffffff"
+    if [ -f "${HOME}/.cache/wal/colors.json" ]; then
+        bg_hex=$(python3 -c "import json, os; p=os.path.expanduser('~/.cache/wal/colors.json'); d=json.load(open(p)) if os.path.exists(p) else {}; print(d.get('special',{}).get('background','#161612').lstrip('#'))" 2>/dev/null || echo "161612")
+        fg_hex=$(python3 -c "import json, os; p=os.path.expanduser('~/.cache/wal/colors.json'); d=json.load(open(p)) if os.path.exists(p) else {}; print(d.get('special',{}).get('foreground','#ffffff').lstrip('#'))" 2>/dev/null || echo "ffffff")
+    fi
+
+    cat << EOF > "$conf_dir/imv/config"
+[options]
+overlay = true
+overlay_font = Hack:12
+overlay_position_bottom = true
+overlay_background_color = ${bg_hex}
+overlay_background_alpha = e8
+overlay_text_color = ${fg_hex}
+overlay_text = [\$imv_current_index/\$imv_file_count] \$(basename "\$imv_current_file") │ Enter: Apply │ Space: Preview │ h/l: Browse │ q: Quit
+scaling_mode = full
+background = ${bg_hex}
+
+[binds]
+h = prev
+k = prev
+<Left> = prev
+p = prev
+l = next
+j = next
+<Right> = next
+n = next
+<space> = exec swaymsg "output * bg '\$imv_current_file' fill"
+<Return> = exec echo "\$imv_current_file" > "$sel_file"; quit
+q = quit
+<Escape> = quit
+EOF
+
+    # Build image list sorted
+    mapfile -t IMAGES < <(find "$WALLPAPER_DIR" -maxdepth 1 -type f \( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \) | sort)
+
+    if [ ${#IMAGES[@]} -eq 0 ]; then
+        echo "Error: No images found in ${WALLPAPER_DIR}." >&2
+        rm -rf "$conf_dir"
+        exit 1
+    fi
+
+    # Determine start image: current wallpaper if in list
+    local start_args=()
+    if [ -n "$original_wal" ] && [ -f "$original_wal" ]; then
+        start_args+=("-n" "$original_wal")
+    fi
+
+    # Run imv in foreground as centered floating window
+    XDG_CONFIG_HOME="$conf_dir" imv -i "wallpaper-carousel" "${start_args[@]}" "${IMAGES[@]}" >/dev/null 2>&1 || true
+
+    rm -rf "$conf_dir"
+
+    if [ -s "$sel_file" ]; then
+        local chosen
+        chosen=$(cat "$sel_file")
+        rm -f "$sel_file"
+        echo "$chosen"
+    else
+        # User cancelled. Restore original wallpaper if previewed
+        rm -f "$sel_file"
+        if [ -n "$original_wal" ] && command -v swaymsg >/dev/null 2>&1; then
+            swaymsg "output * bg '$original_wal' fill" 2>/dev/null || true
+        fi
+        exit 0
+    fi
 }
 
 select_with_rofi() {
@@ -75,7 +170,11 @@ while [ $# -gt 0 ]; do
             TARGET_IMAGE=$(pick_random)
             shift
             ;;
-        -s|--select)
+        -c|--carousel|-s|--select)
+            TARGET_IMAGE=$(select_with_carousel)
+            shift
+            ;;
+        --rofi)
             TARGET_IMAGE=$(select_with_rofi)
             shift
             ;;
@@ -95,9 +194,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# If no target specified and not restoring, open interactive picker
+# If no target specified and not restoring, open interactive carousel
 if [ -z "$TARGET_IMAGE" ]; then
-    TARGET_IMAGE=$(select_with_rofi)
+    TARGET_IMAGE=$(select_with_carousel)
 fi
 
 # If user cancelled selection or empty
@@ -182,7 +281,7 @@ if [ ${#PIDS[@]} -gt 0 ]; then
     wait "${PIDS[@]}" 2>/dev/null || true
 fi
 
-# 9. Sync system dark/light preference for Electron/Web apps (Antigravity, Zen Browser)
+# 8. Sync system dark/light preference for Electron/Web apps (Antigravity, Zen Browser)
 python3 -c "
 import json, os, subprocess
 colors_file = os.path.expanduser('~/.cache/wal/colors.json')
