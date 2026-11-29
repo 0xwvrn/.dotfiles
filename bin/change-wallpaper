@@ -55,23 +55,23 @@ select_with_carousel() {
     local conf_dir="/tmp/imv_carousel_conf_$$"
     mkdir -p "$conf_dir/imv"
 
-    # Pywal dynamic colors for imv overlay if available
+    # Pywal dynamic colors for imv overlay (instant sed lookup in <1ms)
     local bg_hex="161612"
-    local fg_hex="ffffff"
-    if [ -f "${HOME}/.cache/wal/colors.json" ]; then
-        bg_hex=$(python3 -c "import json, os; p=os.path.expanduser('~/.cache/wal/colors.json'); d=json.load(open(p)) if os.path.exists(p) else {}; print(d.get('special',{}).get('background','#161612').lstrip('#'))" 2>/dev/null || echo "161612")
-        fg_hex=$(python3 -c "import json, os; p=os.path.expanduser('~/.cache/wal/colors.json'); d=json.load(open(p)) if os.path.exists(p) else {}; print(d.get('special',{}).get('foreground','#ffffff').lstrip('#'))" 2>/dev/null || echo "ffffff")
+    local fg_hex="eeeeea"
+    if [ -f "${HOME}/.cache/wal/colors" ]; then
+        bg_hex=$(sed -n '1p' "${HOME}/.cache/wal/colors" | tr -d '# \r\n' || echo "161612")
+        fg_hex=$(sed -n '8p' "${HOME}/.cache/wal/colors" | tr -d '# \r\n' || echo "eeeeea")
     fi
 
     cat << EOF > "$conf_dir/imv/config"
 [options]
 overlay = true
-overlay_font = Hack:12
+overlay_font = Inter:10
 overlay_position_bottom = true
 overlay_background_color = ${bg_hex}
-overlay_background_alpha = e8
+overlay_background_alpha = d0
 overlay_text_color = ${fg_hex}
-overlay_text = [\$imv_current_index/\$imv_file_count] \$(basename "\$imv_current_file") │ Enter: Apply │ Space: Preview │ h/l: Browse │ q: Quit
+overlay_text = 󰸉  \$imv_current_index/\$imv_file_count  •  \$(basename "\$imv_current_file")   │   󰌌  h/l: browse  •  space: preview  •  enter: apply
 scaling_mode = full
 background = ${bg_hex}
 
@@ -84,6 +84,7 @@ l = next
 j = next
 <Right> = next
 n = next
+<Tab> = scaling next
 <space> = exec swaymsg "output * bg '\$imv_current_file' fill"
 <Return> = exec echo "\$imv_current_file" > "$sel_file"; quit
 q = quit
