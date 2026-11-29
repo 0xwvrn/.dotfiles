@@ -65,15 +65,10 @@ select_with_carousel() {
 
     cat << EOF > "$conf_dir/imv/config"
 [options]
-overlay = true
-overlay_font = Inter:10
-overlay_position_bottom = true
-overlay_background_color = ${bg_hex}
-overlay_background_alpha = d0
-overlay_text_color = ${fg_hex}
-overlay_text = 󰸉  \$imv_current_index/\$imv_file_count  •  \$(basename "\$imv_current_file")   │   󰌌  h/l: browse  •  space: preview  •  enter: apply
+overlay = false
 scaling_mode = full
 background = ${bg_hex}
+title_text = Wallpaper [\$imv_current_index/\$imv_file_count] \$(basename "\$imv_current_file")
 
 [binds]
 h = prev
@@ -84,6 +79,7 @@ l = next
 j = next
 <Right> = next
 n = next
+i = overlay
 <Tab> = scaling next
 <space> = exec swaymsg "output * bg '\$imv_current_file' fill"
 <Return> = exec echo "\$imv_current_file" > "$sel_file"; quit
