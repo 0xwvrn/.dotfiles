@@ -80,9 +80,12 @@ select_with_carousel() {
     cat << EOF > "$conf_dir/imv/config"
 [options]
 overlay = false
-scaling_mode = full
+scaling_mode = crop
+width = 880
+height = 495
 background = ${bg_hex}
 title_text = Wallpaper [\$imv_current_index/\$imv_file_count] \$(basename "\$imv_current_file")
+suppress_default_binds = true
 
 [binds]
 h = prev
@@ -94,7 +97,6 @@ j = next
 <Right> = next
 n = next
 i = overlay
-<Tab> = scaling next
 <space> = exec bash -c 'swaymsg "output * bg \\"\$1/\${2##*/}\\" fill"' _ "$WALLPAPER_DIR" "\$imv_current_file"
 <Return> = exec bash -c 'echo "\$1/\${2##*/}" > "$sel_file"' _ "$WALLPAPER_DIR" "\$imv_current_file"; quit
 q = quit
@@ -133,8 +135,8 @@ EOF
         fi
     fi
 
-    # Run imv in foreground as centered floating window
-    XDG_CONFIG_HOME="$conf_dir" imv -i "wallpaper-carousel" "${start_args[@]}" "${preview_list[@]}" >/dev/null 2>&1 || true
+    # Run imv in foreground as centered floating window with fixed 880x495 geometry
+    XDG_CONFIG_HOME="$conf_dir" imv -i "wallpaper-carousel" -W 880 -H 495 "${start_args[@]}" "${preview_list[@]}" >/dev/null 2>&1 || true
 
     rm -rf "$conf_dir"
 
@@ -147,7 +149,7 @@ EOF
         # User cancelled. Restore original wallpaper if previewed
         rm -f "$sel_file"
         if [ -n "$original_wal" ] && command -v swaymsg >/dev/null 2>&1; then
-            swaymsg "output * bg '$original_wal' fill" 2>/dev/null || true
+            swaymsg "output * bg '$original_wal' fill" >/dev/null 2>&1 || true
         fi
         exit 0
     fi
@@ -262,8 +264,10 @@ with open(colors_path) as f:
 bg = w['special']['background']
 fg = w['special']['foreground']
 c1 = w['colors']['color1']
-subprocess.run(['swaymsg', f'client.focused {bg} {bg} {fg} {bg} {bg}'], check=False)
-subprocess.run(['swaymsg', f'client.focused_inactive {bg} {bg} {fg} {bg} {bg}'], check=False)
+c4 = w['colors']['color4']
+c6 = w['colors']['color6']
+subprocess.run(['swaymsg', f'client.focused {c6} {bg} {fg} {c6} {c6}'], check=False)
+subprocess.run(['swaymsg', f'client.focused_inactive {c4} {bg} {fg} {c4} {c4}'], check=False)
 subprocess.run(['swaymsg', f'client.unfocused {bg} {bg} {fg} {bg} {bg}'], check=False)
 subprocess.run(['swaymsg', f'client.urgent {c1} {c1} {fg} {c1} {c1}'], check=False)
 subprocess.run(['swaymsg', f'client.placeholder {bg} {bg} {fg} {bg} {bg}'], check=False)
