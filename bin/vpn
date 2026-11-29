@@ -26,7 +26,7 @@ COUNTRY_CACHE="${CACHE_DIR}/protonvpn_countries.txt"
 # Ensure country list is cached for instant opening
 ensure_country_cache() {
     mkdir -p "$CACHE_DIR"
-    if [ ! -f "$COUNTRY_CACHE" ] || [ "$(find "$COUNTRY_CACHE" -mtime +7 2>/dev/null)" ]; then
+    if [ ! -s "$COUNTRY_CACHE" ]; then
         if systemctl is-active --quiet proton.VPN.service 2>/dev/null; then
             protonvpn countries list 2>/dev/null | awk 'NR>2 && NF>=2 {
                 code = $NF;
@@ -102,13 +102,13 @@ get_vpn_status_summary() {
         return
     fi
 
-    local cli_status
-    cli_status=$(protonvpn status 2>/dev/null | grep -i "Status:" | head -n 1 | cut -d: -f2 | xargs || true)
-    if [ -n "$cli_status" ] && [ "$cli_status" != "Disconnected" ]; then
-        echo "$cli_status"
-    else
-        echo "Disconnected [Daemon: Running]"
+    # Fast sysfs check for virtual tunnel interface
+    if [ -d "/sys/class/net/proton0" ] || [ -d "/sys/class/net/ipv6leakintrf0" ]; then
+        echo "Connected [VPN]"
+        return
     fi
+
+    echo "Disconnected [Daemon: Running]"
 }
 
 fzf_menu() {

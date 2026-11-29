@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 
-# Check active Proton VPN connection via NetworkManager
+# Fast check: active Proton VPN connection via NetworkManager (~15ms)
 cc=$(nmcli -t -f NAME connection show --active 2>/dev/null | grep -oP '^ProtonVPN \K[A-Z]{2}' | head -n 1)
 
-# Fallback to protonvpn CLI status if nmcli didn't match and service is active
-if [ -z "$cc" ] && systemctl is-active --quiet proton.VPN.service 2>/dev/null; then
-    status=$(protonvpn status 2>/dev/null || true)
-    if echo "$status" | grep -q "Status: Connected"; then
-        cc=$(echo "$status" | grep -oP 'Server:\s*\K[A-Z]{2}')
-    fi
+# Check virtual interface fallback in sysfs (~1ms)
+if [ -z "$cc" ] && [ -d "/sys/class/net/proton0" ]; then
+    cc="VPN"
 fi
 
 if [ -n "$cc" ]; then
