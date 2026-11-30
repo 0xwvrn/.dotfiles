@@ -138,9 +138,7 @@ kill_vpn() {
     protonvpn disconnect 2>/dev/null || true
 
     echo "Stopping proton.VPN.service..."
-    sudo systemctl stop proton.VPN.service 2>/dev/null || true
-    sudo pkill -9 -f "proton.vpn.daemon" 2>/dev/null || true
-    pkill -9 -f "protonvpn" 2>/dev/null || true
+    sudo systemctl stop proton.VPN.service || true
 
     echo "Cleaning up lingering VPN network interfaces and routes..."
     while read -r conn; do
@@ -365,19 +363,19 @@ while true; do
             ;;
         *"Start Daemon Service"*)
             start_daemon
-            read -rp "Press Enter to return to menu..." _
+            read -t 2 -rp "Press Enter to return to menu (auto-resuming in 2s)..." _ || true
             ;;
         *"Stop Daemon Service"*)
             stop_daemon
-            read -rp "Press Enter to return to menu..." _
+            read -t 2 -rp "Press Enter to return to menu (auto-resuming in 2s)..." _ || true
             ;;
         *"Restart VPN Service"*)
             restart_daemon
-            read -rp "Press Enter to return to menu..." _
+            read -t 2 -rp "Press Enter to return to menu (auto-resuming in 2s)..." _ || true
             ;;
         *"Force Kill ProtonVPN"*)
             kill_vpn
-            read -rp "Press Enter to return to menu..." _
+            read -t 2 -rp "Press Enter to return to menu (auto-resuming in 2s)..." _ || true
             ;;
         *"Exit"*)
             exit 0
