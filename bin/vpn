@@ -126,7 +126,6 @@ fzf_menu() {
         --header="$header" \
         --prompt="$prompt > " \
         --layout=reverse \
-        --height=45% \
         --border \
         --no-scrollbar \
         --pointer="▶" \
@@ -303,6 +302,7 @@ fi
 ensure_country_cache &
 
 while true; do
+    clear
     status_summary=$(get_vpn_status_summary)
     daemon_running=$(is_daemon_active && echo "yes" || echo "no")
     is_connected=false
