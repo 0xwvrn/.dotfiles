@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# setup-vpn-sudoers: Configure passwordless management for proton.VPN.service
+
+set -e
+
+RULE_FILE="/etc/sudoers.d/99-protonvpn"
+TARGET_USER="${SUDO_USER:-$USER}"
+
+echo "Configuring passwordless systemctl management for proton.VPN.service (User: $TARGET_USER)..."
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Elevating privileges to create $RULE_FILE..."
+    sudo bash -c "cat << 'EOF' > '$RULE_FILE'
+$TARGET_USER ALL=(ALL) NOPASSWD: /usr/bin/systemctl start proton.VPN.service, /usr/bin/systemctl stop proton.VPN.service, /usr/bin/systemctl restart proton.VPN.service, /usr/bin/systemctl status proton.VPN.service, /usr/bin/systemctl is-active proton.VPN.service
+EOF
+chmod 0440 '$RULE_FILE'
+"
+else
+    cat << EOF > "$RULE_FILE"
+$TARGET_USER ALL=(ALL) NOPASSWD: /usr/bin/systemctl start proton.VPN.service, /usr/bin/systemctl stop proton.VPN.service, /usr/bin/systemctl restart proton.VPN.service, /usr/bin/systemctl status proton.VPN.service, /usr/bin/systemctl is-active proton.VPN.service
+EOF
+    chmod 0440 "$RULE_FILE"
+fi
+
+if sudo -n systemctl status proton.VPN.service >/dev/null 2>&1 || [ $? -eq 3 ]; then
+    echo "✓ Success: Passwordless control for proton.VPN.service is now active!"
+    echo "  You can now start, stop, restart, and kill Proton VPN with 0 password prompts."
+else
+    echo "⚠ Rule created. Verify with: sudo -n systemctl status proton.VPN.service"
+fi
