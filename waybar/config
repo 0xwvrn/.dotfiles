@@ -100,8 +100,10 @@
         "interval": 5,
         "return-type": "json",
         "exec": "~/.local/bin/waybar-vpn",
+        "signal": 8,
         "tooltip": true,
-        "on-click": "kitty --app-id tui-vpn -e vpn"
+        "on-click": "kitty --app-id tui-vpn -e vpn",
+        "on-click-right": "~/.local/bin/vpn off"
     },
     "custom/battery": {
         "format": "{}",

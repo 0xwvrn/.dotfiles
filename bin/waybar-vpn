@@ -9,11 +9,9 @@ if [ -z "$cc" ] && [ -d "/sys/class/net/proton0" ]; then
 fi
 
 if [ -n "$cc" ]; then
-    printf '{"text": "%s", "tooltip": "Proton VPN: Connected (%s)\nClick to manage", "class": "connected"}\n' "$cc" "$cc"
+    printf '{"text": "󰖂 %s", "tooltip": "Proton VPN: Connected (%s)\\nLeft-click: Manage TUI\\nRight-click: Disconnect", "class": "connected"}\n' "$cc" "$cc"
+elif systemctl is-active --quiet proton.VPN.service 2>/dev/null; then
+    printf '{"text": "󰖂 on", "tooltip": "Proton VPN: On (Daemon standby, disconnected)\\nLeft-click: Manage TUI", "class": "on"}\n'
 else
-    if systemctl is-active --quiet proton.VPN.service 2>/dev/null; then
-        printf '{"text": "", "tooltip": "Proton VPN: Disconnected (Daemon active)\nClick to connect", "class": "disconnected"}\n'
-    else
-        printf '{"text": "", "tooltip": "Proton VPN: Offline (Daemon stopped)\nClick to start & connect", "class": "offline"}\n'
-    fi
+    printf '{"text": "󰖂 off", "tooltip": "Proton VPN: Off (Daemon stopped)\\nLeft-click: Start & Connect", "class": "off"}\n'
 fi

@@ -59,6 +59,7 @@ start_daemon() {
     else
         echo "⚠ Failed to start proton.VPN.service."
     fi
+    notify_waybar
 }
 
 stop_daemon() {
@@ -76,6 +77,7 @@ stop_daemon() {
     done < <(nmcli -t -f NAME connection show --active 2>/dev/null | grep -E '^ProtonVPN|^pvpn' || true)
 
     echo "✓ Proton VPN daemon stopped (memory reclaimed)."
+    notify_waybar
 }
 
 restart_daemon() {
@@ -87,6 +89,11 @@ restart_daemon() {
     else
         echo "⚠ Warning: proton.VPN.service failed to restart."
     fi
+    notify_waybar
+}
+
+notify_waybar() {
+    pkill -RTMIN+8 waybar 2>/dev/null || true
 }
 
 get_vpn_status_summary() {
@@ -143,6 +150,7 @@ kill_vpn() {
     done < <(nmcli -t -f NAME connection show --active 2>/dev/null | grep -E '^ProtonVPN|^pvpn' || true)
 
     echo "✓ Proton VPN daemon stopped and tunnels purged."
+    notify_waybar
 }
 
 select_country_and_connect() {
@@ -201,10 +209,12 @@ if [ $# -gt 0 ]; then
             else
                 protonvpn connect
             fi
+            notify_waybar
             exit 0
             ;;
         off|disconnect)
             protonvpn disconnect
+            notify_waybar
             exit 0
             ;;
         daemon)
@@ -242,16 +252,19 @@ if [ $# -gt 0 ]; then
             else
                 select_country_and_connect
             fi
+            notify_waybar
             exit 0
             ;;
         p2p)
             ensure_daemon_running
             protonvpn connect --p2p
+            notify_waybar
             exit 0
             ;;
         random)
             ensure_daemon_running
             protonvpn connect --random
+            notify_waybar
             exit 0
             ;;
         status)
