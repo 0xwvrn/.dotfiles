@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# battery-alert: Lightweight background daemon to alert on low (10%) and critical (5%) battery levels.
+# Dispatches notifications via notify-send (Dunst) with sound effects and debouncing.
+
+set -e
+
+POLL_INTERVAL=40
+
+find_battery() {
+    if [ -d "/sys/class/power_supply/BAT0" ]; then
+        echo "/sys/class/power_supply/BAT0"
+    else
+        find /sys/class/power_supply/ -maxdepth 1 -type d -name "BAT*" 2>/dev/null | head -n 1
+    fi
+}
+
+BAT_PATH=$(find_battery)
+if [ -z "$BAT_PATH" ]; then
+    echo "battery-alert: No battery detected in /sys/class/power_supply. Exiting." >&2
+    exit 0
+fi
+
+play_sound() {
+    local sound_id="$1"
+    if command -v canberra-gtk-play >/dev/null 2>&1; then
+        canberra-gtk-play -i "$sound_id" 2>/dev/null || true
+    fi
+}
+
+send_low_alert() {
+    local cap="$1"
+    notify-send \
+        -u critical \
+        -a "battery-alert" \
+        -i "battery-caution" \
+        "󰁺 Battery Low (${cap}%)" \
+        "Battery is running low. Please connect your charger." \
+        -h string:sound-name:dialog-warning
+    play_sound "dialog-warning"
+}
+
+send_critical_alert() {
+    local cap="$1"
+    notify-send \
+        -u critical \
+        -a "battery-alert" \
+        -i "battery-empty" \
+        "󰂃 Battery Critical (${cap}%)" \
+        "Battery level is critical! Connect AC power immediately." \
+        -h string:sound-name:suspend-error
+    play_sound "suspend-error"
+}
+
+# CLI command handlers for testing and inspection
+case "${1:-}" in
+    --test-low)
+        send_low_alert 10
+        echo "Dispatched test low battery alert (10%)."
+        exit 0
+        ;;
+    --test-critical)
+        send_critical_alert 5
+        echo "Dispatched test critical battery alert (5%)."
+        exit 0
+        ;;
+    --status)
+        capacity=$(cat "$BAT_PATH/capacity" 2>/dev/null || echo "Unknown")
+        status=$(cat "$BAT_PATH/status" 2>/dev/null || echo "Unknown")
+        ac_online=$(cat "/sys/class/power_supply/AC/online" 2>/dev/null || echo "0")
+        echo "Battery: $capacity% ($status) | AC Online: $ac_online"
+        exit 0
+        ;;
+    -h|--help)
+        echo "Usage: $(basename "$0") [OPTIONS]"
+        echo ""
+        echo "Options:"
+        echo "  --status         Show current battery & AC status"
+        echo "  --test-low       Send test low battery notification (10%)"
+        echo "  --test-critical  Send test critical battery notification (5%)"
+        echo "  -h, --help       Show this help message"
+        echo ""
+        echo "When run without arguments, runs as background monitor daemon."
+        exit 0
+        ;;
+esac
+
+# Ensure singleton daemon instance
+PID_FILE="/tmp/battery-alert-${UID}.pid"
+if [ -f "$PID_FILE" ]; then
+    OLD_PID=$(cat "$PID_FILE" 2>/dev/null || true)
+    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+        echo "battery-alert is already running (PID $OLD_PID)."
+        exit 0
+    fi
+fi
+echo "$$" > "$PID_FILE"
+trap 'rm -f "$PID_FILE"' EXIT INT TERM
+
+# State tracking:
+# 0 = normal (> 10% or charging)
+# 1 = low alert triggered (<= 10%)
+# 2 = critical alert triggered (<= 5%)
+ALERT_STATE=0
+
+while true; do
+    if [ -f "$BAT_PATH/capacity" ] && [ -f "$BAT_PATH/status" ]; then
+        capacity=$(cat "$BAT_PATH/capacity" 2>/dev/null || echo "100")
+        status=$(cat "$BAT_PATH/status" 2>/dev/null || echo "Unknown")
+
+        ac_online=0
+        if [ -f "/sys/class/power_supply/AC/online" ]; then
+            ac_online=$(cat "/sys/class/power_supply/AC/online" 2>/dev/null || echo "0")
+        fi
+
+        is_discharging=false
+        if [ "$status" = "Discharging" ] || [ "$ac_online" -eq 0 ]; then
+            if [ "$status" != "Charging" ] && [ "$status" != "Full" ]; then
+                is_discharging=true
+            fi
+        fi
+
+        if [ "$is_discharging" = true ]; then
+            if [ "$capacity" -le 5 ]; then
+                if [ "$ALERT_STATE" -lt 2 ]; then
+                    send_critical_alert "$capacity"
+                    ALERT_STATE=2
+                fi
+            elif [ "$capacity" -le 10 ]; then
+                if [ "$ALERT_STATE" -lt 1 ]; then
+                    send_low_alert "$capacity"
+                    ALERT_STATE=1
+                fi
+            else
+                ALERT_STATE=0
+            fi
+        else
+            # Charger connected / Charging / Full
+            ALERT_STATE=0
+        fi
+    fi
+
+    if [ "$ALERT_STATE" -ge 1 ]; then
+        sleep 25
+    else
+        sleep "$POLL_INTERVAL"
+    fi
+done

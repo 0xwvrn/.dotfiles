@@ -1,0 +1,12 @@
+[Unit]
+Description=Battery Low (10%) and Critical (5%) Alert Monitor
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/battery-alert
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

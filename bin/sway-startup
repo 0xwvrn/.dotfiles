@@ -8,3 +8,10 @@ if [ -x "$HOME/.local/bin/generate-swaylock-bg" ]; then
     "$HOME/.local/bin/generate-swaylock-bg" &
     (while sleep 120; do "$HOME/.local/bin/generate-swaylock-bg"; done) &
 fi
+
+# Run background battery alert monitor (low 10% and critical 5% notifications) if service not active
+if ! systemctl --user is-active --quiet battery-alert.service 2>/dev/null; then
+    if [ -x "$HOME/.local/bin/battery-alert" ]; then
+        "$HOME/.local/bin/battery-alert" &
+    fi
+fi
