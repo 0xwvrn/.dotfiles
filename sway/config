@@ -230,6 +230,7 @@ bindgesture swipe:3:left workspace next
     for_window [app_id="tui-monitor"] floating enable, resize set 1000 620, move position center
     for_window [app_id="tui-battery"] floating enable, resize set 780 440, move position center
     for_window [app_id="tui-vpn"] floating enable, resize set 780 440, move position center
+    for_window [app_id="tui-pomodoro"] floating enable, resize set 780 480, move position center
     for_window [app_id="wallpaper-carousel"] floating enable, border pixel 2, resize set 880 495, move position center
     for_window [app_id="tui-music"] floating enable, resize set 920 540, move position center, border pixel 2, move scratchpad
     # Automatically route Apple Music in Zen to workspace 3
@@ -380,6 +381,10 @@ bindsym $super+r mode "resize"
     # Proton VPN Manager
     bindsym $mod+Shift+v exec kitty --app-id tui-vpn -e vpn
     bindsym $super+Shift+v exec kitty --app-id tui-vpn -e vpn
+
+    # Pomodoro Timer & Focus Stats Manager
+    bindsym $mod+Shift+p exec kitty --app-id tui-pomodoro -e pomodoro
+    bindsym $super+Shift+p exec kitty --app-id tui-pomodoro -e pomodoro
 
     # Minimal TUI System Settings
     bindsym $mod+comma exec kitty --app-id tui-settings -e ~/.local/bin/settings

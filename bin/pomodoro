@@ -1,0 +1,679 @@
+#!/usr/bin/env bash
+# pomodoro: Lightweight, drift-free Pomodoro timer, TUI manager, and daily/monthly focus tracker.
+# Integrates with Waybar (custom/pomodoro), Dunst notifications, and Pywal dynamic colors.
+
+set -e
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/pomodoro"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/pomodoro"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/pomodoro"
+
+CONFIG_FILE="${CONFIG_DIR}/config"
+STATE_FILE="${CACHE_DIR}/state"
+STATS_CACHE="${CACHE_DIR}/stats_cache"
+HISTORY_FILE="${DATA_DIR}/history.csv"
+LOCK_FILE="/tmp/pomodoro-${UID}.lock"
+
+mkdir -p "$CONFIG_DIR" "$CACHE_DIR" "$DATA_DIR"
+
+# Load pywal dynamic colors for fzf if available
+if [ -f "$HOME/.cache/wal/colors-fzf.sh" ]; then
+    # shellcheck disable=SC1091
+    source "$HOME/.cache/wal/colors-fzf.sh"
+fi
+
+# Defaults
+FOCUS_MIN=25
+SHORT_BREAK_MIN=5
+LONG_BREAK_MIN=15
+SESSIONS_BEFORE_LONG=4
+
+STATUS="idle"
+MODE="session"
+PHASE="focus"
+END_TIME=0
+TOTAL_SEC=0
+REMAINING=0
+COMPLETED_IN_CYCLE=0
+
+load_config() {
+    if [ -f "$CONFIG_FILE" ]; then
+        # shellcheck disable=SC1090
+        source "$CONFIG_FILE"
+    else
+        save_config
+    fi
+}
+
+save_config() {
+    local tmp="${CONFIG_FILE}.tmp.$$"
+    cat << EOF > "$tmp"
+FOCUS_MIN=${FOCUS_MIN}
+SHORT_BREAK_MIN=${SHORT_BREAK_MIN}
+LONG_BREAK_MIN=${LONG_BREAK_MIN}
+SESSIONS_BEFORE_LONG=${SESSIONS_BEFORE_LONG}
+EOF
+    mv "$tmp" "$CONFIG_FILE"
+}
+
+load_state() {
+    if [ -f "$STATE_FILE" ]; then
+        # shellcheck disable=SC1090
+        source "$STATE_FILE"
+    else
+        save_state
+    fi
+}
+
+save_state() {
+    local tmp="${STATE_FILE}.tmp.$$"
+    cat << EOF > "$tmp"
+STATUS=${STATUS}
+MODE=${MODE}
+PHASE=${PHASE}
+END_TIME=${END_TIME}
+TOTAL_SEC=${TOTAL_SEC}
+REMAINING=${REMAINING}
+COMPLETED_IN_CYCLE=${COMPLETED_IN_CYCLE}
+EOF
+    mv "$tmp" "$STATE_FILE"
+}
+
+notify_waybar() {
+    pkill -RTMIN+9 waybar 2>/dev/null || true
+}
+
+send_notification() {
+    local title="$1"
+    local body="$2"
+    local sound="${3:-complete}"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u normal -a "pomodoro" -i "clock" "$title" "$body" >/dev/null 2>&1 || true
+    fi
+    if command -v canberra-gtk-play >/dev/null 2>&1; then
+        canberra-gtk-play -i "$sound" >/dev/null 2>&1 &
+    fi
+}
+
+refresh_stats_cache() {
+    local today cur_month
+    printf -v today '%(%Y-%m-%d)T' -1
+    printf -v cur_month '%(%Y-%m)T' -1
+
+    local today_sec=0 month_sec=0 today_sessions=0 month_sessions=0
+    if [ -f "$HISTORY_FILE" ]; then
+        read -r today_sec today_sessions month_sec month_sessions < <(
+            awk -F',' -v d="$today" -v m="$cur_month" '
+            $3 == "focus" {
+                if ($1 == d) { ts += $2; tc += 1 }
+                if (substr($1, 1, 7) == m) { ms += $2; mc += 1 }
+            }
+            END { printf "%d %d %d %d\n", ts+0, tc+0, ms+0, mc+0 }
+            ' "$HISTORY_FILE"
+        )
+    fi
+
+    local tmp="${STATS_CACHE}.tmp.$$"
+    cat << EOF > "$tmp"
+CACHE_DATE=${today}
+TODAY_SEC=${today_sec}
+TODAY_SESSIONS=${today_sessions}
+MONTH_SEC=${month_sec}
+MONTH_SESSIONS=${month_sessions}
+EOF
+    mv "$tmp" "$STATS_CACHE"
+}
+
+log_focus_seconds() {
+    local secs="$1"
+    if [ "$secs" -lt 60 ]; then
+        return
+    fi
+    local today
+    printf -v today '%(%Y-%m-%d)T' -1
+    printf '%s,%d,focus\n' "$today" "$secs" >> "$HISTORY_FILE"
+    refresh_stats_cache
+}
+
+format_duration() {
+    local secs="$1"
+    local h=$((secs / 3600))
+    local m=$(((secs % 3600) / 60))
+    if [ "$h" -gt 0 ]; then
+        printf '%dh %02dm' "$h" "$m"
+    else
+        printf '%dm' "$m"
+    fi
+}
+
+format_mmss() {
+    local secs="$1"
+    [ "$secs" -lt 0 ] && secs=0
+    printf '%02d:%02d' $((secs / 60)) $((secs % 60))
+}
+
+start_timer() {
+    local mode="$1"   # session | single
+    local phase="$2"  # focus | short_break | long_break
+    local now dur
+    printf -v now '%(%s)T' -1
+
+    (
+        flock -x 200
+        load_config
+        load_state
+
+        case "$phase" in
+            focus)       dur=$((FOCUS_MIN * 60)) ;;
+            short_break) dur=$((SHORT_BREAK_MIN * 60)) ;;
+            long_break)  dur=$((LONG_BREAK_MIN * 60)) ;;
+            *)           dur=$((FOCUS_MIN * 60)) ;;
+        esac
+
+        STATUS="running"
+        MODE="$mode"
+        PHASE="$phase"
+        TOTAL_SEC="$dur"
+        END_TIME=$((now + dur))
+        REMAINING="$dur"
+        if [ "$mode" = "session" ] && [ "$phase" = "focus" ]; then
+            COMPLETED_IN_CYCLE=0
+        fi
+        save_state
+    ) 200>"$LOCK_FILE"
+
+    notify_waybar
+}
+
+toggle_pause() {
+    local now
+    printf -v now '%(%s)T' -1
+
+    (
+        flock -x 200
+        load_state
+        if [ "$STATUS" = "running" ]; then
+            REMAINING=$((END_TIME - now))
+            [ "$REMAINING" -lt 0 ] && REMAINING=0
+            STATUS="paused"
+            save_state
+        elif [ "$STATUS" = "paused" ]; then
+            END_TIME=$((now + REMAINING))
+            STATUS="running"
+            save_state
+        fi
+    ) 200>"$LOCK_FILE"
+
+    notify_waybar
+}
+
+stop_timer() {
+    local now
+    printf -v now '%(%s)T' -1
+
+    (
+        flock -x 200
+        load_state
+        # Log partial focus time if at least 1 minute was spent focusing
+        if [ "$PHASE" = "focus" ] && [ "$TOTAL_SEC" -gt 0 ]; then
+            local rem=0
+            if [ "$STATUS" = "running" ]; then
+                rem=$((END_TIME - now))
+                [ "$rem" -lt 0 ] && rem=0
+            elif [ "$STATUS" = "paused" ]; then
+                rem="$REMAINING"
+            fi
+            local elapsed=$((TOTAL_SEC - rem))
+            if [ "$STATUS" != "idle" ] && [ "$elapsed" -ge 60 ]; then
+                log_focus_seconds "$elapsed"
+            fi
+        fi
+
+        STATUS="idle"
+        MODE="session"
+        PHASE="focus"
+        END_TIME=0
+        TOTAL_SEC=0
+        REMAINING=0
+        COMPLETED_IN_CYCLE=0
+        save_state
+    ) 200>"$LOCK_FILE"
+
+    notify_waybar
+}
+
+skip_phase() {
+    local now
+    printf -v now '%(%s)T' -1
+
+    (
+        flock -x 200
+        load_config
+        load_state
+        [ "$STATUS" = "idle" ] && exit 0
+
+        # Log elapsed focus time if skipping out of focus after >= 1 min
+        if [ "$PHASE" = "focus" ] && [ "$TOTAL_SEC" -gt 0 ]; then
+            local rem=0
+            if [ "$STATUS" = "running" ]; then
+                rem=$((END_TIME - now))
+                [ "$rem" -lt 0 ] && rem=0
+            else
+                rem="$REMAINING"
+            fi
+            local elapsed=$((TOTAL_SEC - rem))
+            if [ "$elapsed" -ge 60 ]; then
+                log_focus_seconds "$elapsed"
+            fi
+        fi
+
+        if [ "$MODE" = "single" ]; then
+            STATUS="idle"
+            END_TIME=0
+            TOTAL_SEC=0
+            REMAINING=0
+            COMPLETED_IN_CYCLE=0
+            save_state
+            exit 0
+        fi
+
+        if [ "$PHASE" = "focus" ]; then
+            COMPLETED_IN_CYCLE=$((COMPLETED_IN_CYCLE + 1))
+            if [ "$COMPLETED_IN_CYCLE" -ge "$SESSIONS_BEFORE_LONG" ]; then
+                PHASE="long_break"
+                COMPLETED_IN_CYCLE=0
+                TOTAL_SEC=$((LONG_BREAK_MIN * 60))
+            else
+                PHASE="short_break"
+                TOTAL_SEC=$((SHORT_BREAK_MIN * 60))
+            fi
+        else
+            PHASE="focus"
+            TOTAL_SEC=$((FOCUS_MIN * 60))
+        fi
+
+        STATUS="running"
+        END_TIME=$((now + TOTAL_SEC))
+        REMAINING="$TOTAL_SEC"
+        save_state
+    ) 200>"$LOCK_FILE"
+
+    notify_waybar
+}
+
+handle_tick() {
+    local now
+    printf -v now '%(%s)T' -1
+
+    (
+        flock -x 200
+        load_config
+        load_state
+
+        if [ "$STATUS" != "running" ] || [ "$now" -lt "$END_TIME" ]; then
+            exit 0
+        fi
+
+        if [ "$PHASE" = "focus" ]; then
+            log_focus_seconds "$TOTAL_SEC"
+
+            if [ "$MODE" = "single" ]; then
+                STATUS="idle"
+                END_TIME=0
+                TOTAL_SEC=0
+                REMAINING=0
+                COMPLETED_IN_CYCLE=0
+                save_state
+                send_notification "󱎫 Focus Complete!" "Finished ${FOCUS_MIN}m focus timer." "complete"
+                exit 0
+            fi
+
+            COMPLETED_IN_CYCLE=$((COMPLETED_IN_CYCLE + 1))
+            if [ "$COMPLETED_IN_CYCLE" -ge "$SESSIONS_BEFORE_LONG" ]; then
+                PHASE="long_break"
+                COMPLETED_IN_CYCLE=0
+                TOTAL_SEC=$((LONG_BREAK_MIN * 60))
+                END_TIME=$((now + TOTAL_SEC))
+                REMAINING="$TOTAL_SEC"
+                save_state
+                send_notification "󰒲 Long Break (${LONG_BREAK_MIN}m)" "Completed ${SESSIONS_BEFORE_LONG} pomodoros! Enjoy a long break." "complete"
+            else
+                PHASE="short_break"
+                TOTAL_SEC=$((SHORT_BREAK_MIN * 60))
+                END_TIME=$((now + TOTAL_SEC))
+                REMAINING="$TOTAL_SEC"
+                save_state
+                send_notification "󰅶 Short Break (${SHORT_BREAK_MIN}m)" "Focus ${COMPLETED_IN_CYCLE}/${SESSIONS_BEFORE_LONG} done. Take a short break." "complete"
+            fi
+        else
+            if [ "$MODE" = "single" ]; then
+                STATUS="idle"
+                END_TIME=0
+                TOTAL_SEC=0
+                REMAINING=0
+                COMPLETED_IN_CYCLE=0
+                save_state
+                send_notification "󰅶 Break Over" "Break timer finished." "bell"
+                exit 0
+            fi
+
+            PHASE="focus"
+            TOTAL_SEC=$((FOCUS_MIN * 60))
+            END_TIME=$((now + TOTAL_SEC))
+            REMAINING="$TOTAL_SEC"
+            save_state
+            send_notification "󱎫 Back to Focus (${FOCUS_MIN}m)" "Break finished. Starting focus $((COMPLETED_IN_CYCLE + 1))/${SESSIONS_BEFORE_LONG}." "bell"
+        fi
+    ) 200>"$LOCK_FILE"
+}
+
+show_stats() {
+    [ -t 1 ] && clear
+    refresh_stats_cache
+    # shellcheck disable=SC1090
+    source "$STATS_CACHE"
+
+    local today cur_month month_label
+    printf -v today '%(%Y-%m-%d)T' -1
+    printf -v cur_month '%(%Y-%m)T' -1
+    month_label=$(date '+%B %Y')
+
+    echo "═══════════════════════════════════════════════════════════════"
+    echo " 󰄪  Focus Statistics — ${month_label}"
+    echo "═══════════════════════════════════════════════════════════════"
+    printf "  Today (%s) :  %-10s (%d sessions)\n" "$today" "$(format_duration "$TODAY_SEC")" "$TODAY_SESSIONS"
+    printf "  Month Total        :  %-10s (%d sessions)\n" "$(format_duration "$MONTH_SEC")" "$MONTH_SESSIONS"
+    echo "───────────────────────────────────────────────────────────────"
+    echo "  Daily Breakdown (${cur_month}):"
+    echo ""
+
+    if [ ! -f "$HISTORY_FILE" ] || [ "$MONTH_SEC" -eq 0 ]; then
+        echo "  No focus sessions recorded yet this month."
+    else
+        awk -F',' -v m="$cur_month" '
+        $3 == "focus" && substr($1, 1, 7) == m {
+            secs[$1] += $2
+            cnt[$1] += 1
+            if (secs[$1] > max_s) max_s = secs[$1]
+        }
+        END {
+            n = asorti(secs, dates)
+            for (i = 1; i <= n; i++) {
+                d = dates[i]
+                s = secs[d]
+                c = cnt[d]
+                h = int(s / 3600)
+                min = int((s % 3600) / 60)
+                if (h > 0) tstr = sprintf("%dh %02dm", h, min)
+                else tstr = sprintf("%dm", min)
+
+                bar_len = (max_s > 0) ? int((s * 20) / max_s) : 0
+                if (bar_len < 1 && s > 0) bar_len = 1
+                bar = ""
+                for (b = 0; b < bar_len; b++) bar = bar "█"
+                for (b = bar_len; b < 20; b++) bar = bar "░"
+
+                printf "  %s  │  %-8s (%2d)  │  %s\n", d, tstr, c, bar
+            }
+        }
+        ' "$HISTORY_FILE"
+    fi
+
+    echo "═══════════════════════════════════════════════════════════════"
+    if [ -t 0 ] && [ "${1:-}" != "--no-wait" ]; then
+        read -rp "Press Enter to return to menu..." _ || true
+    fi
+}
+
+fzf_menu() {
+    local prompt="$1"
+    local header="$2"
+    shift 2
+    fzf --ansi \
+        --header="$header" \
+        --prompt="$prompt > " \
+        --layout=reverse \
+        --border \
+        --no-scrollbar \
+        --pointer="▶" \
+        "$@"
+}
+
+prompt_positive_int() {
+    local label="$1"
+    local current="$2"
+    local min_val="${3:-1}"
+    local max_val="${4:-240}"
+    local val
+    echo "" >&2
+    read -rp "  Enter ${label} (${min_val}-${max_val}) [current: ${current}]: " val || return 1
+    if [[ "$val" =~ ^[0-9]+$ ]] && [ "$val" -ge "$min_val" ] && [ "$val" -le "$max_val" ]; then
+        printf '%s' "$val"
+        return 0
+    fi
+    return 1
+}
+
+edit_settings_menu() {
+    while true; do
+        clear
+        load_config
+        local opts
+        opts=$(printf "%s\n%s\n%s\n%s\n%s" \
+            "󱎫  Focus Duration              →  ${FOCUS_MIN} min" \
+            "󰅶  Short Break Duration        →  ${SHORT_BREAK_MIN} min" \
+            "󰒲  Long Break Duration         →  ${LONG_BREAK_MIN} min" \
+            "󰑐  Pomodoros Before Long Break →  ${SESSIONS_BEFORE_LONG} sessions" \
+            "󰌍  Back to Main Menu")
+
+        local choice
+        choice=$(printf "%s\n" "$opts" | fzf_menu "Settings" "Edit Pomodoro Timings | Enter: Edit | ESC: Back") || return 0
+        [ -z "$choice" ] && return 0
+
+        local new_val
+        case "$choice" in
+            *"Focus Duration"*)
+                clear
+                if new_val=$(prompt_positive_int "Focus Duration (minutes)" "$FOCUS_MIN" 1 180); then
+                    FOCUS_MIN="$new_val"
+                    save_config
+                    notify_waybar
+                else
+                    echo "  Invalid input. Kept ${FOCUS_MIN} min."
+                    sleep 1
+                fi
+                ;;
+            *"Short Break Duration"*)
+                clear
+                if new_val=$(prompt_positive_int "Short Break Duration (minutes)" "$SHORT_BREAK_MIN" 1 60); then
+                    SHORT_BREAK_MIN="$new_val"
+                    save_config
+                    notify_waybar
+                else
+                    echo "  Invalid input. Kept ${SHORT_BREAK_MIN} min."
+                    sleep 1
+                fi
+                ;;
+            *"Long Break Duration"*)
+                clear
+                if new_val=$(prompt_positive_int "Long Break Duration (minutes)" "$LONG_BREAK_MIN" 1 120); then
+                    LONG_BREAK_MIN="$new_val"
+                    save_config
+                    notify_waybar
+                else
+                    echo "  Invalid input. Kept ${LONG_BREAK_MIN} min."
+                    sleep 1
+                fi
+                ;;
+            *"Pomodoros Before Long Break"*)
+                clear
+                if new_val=$(prompt_positive_int "Pomodoros Before Long Break" "$SESSIONS_BEFORE_LONG" 1 12); then
+                    SESSIONS_BEFORE_LONG="$new_val"
+                    save_config
+                    notify_waybar
+                else
+                    echo "  Invalid input. Kept ${SESSIONS_BEFORE_LONG} sessions."
+                    sleep 1
+                fi
+                ;;
+            *"Back to Main Menu"*)
+                return 0
+                ;;
+        esac
+    done
+}
+
+# Ensure config, state, and stats cache exist
+load_config
+load_state
+[ ! -f "$STATS_CACHE" ] && refresh_stats_cache
+
+# CLI direct commands
+if [ $# -gt 0 ]; then
+    case "$1" in
+        _tick)
+            handle_tick
+            exit 0
+            ;;
+        start|session)
+            start_timer "session" "focus"
+            exit 0
+            ;;
+        single|timer)
+            start_timer "single" "focus"
+            exit 0
+            ;;
+        break|short-break)
+            start_timer "single" "short_break"
+            exit 0
+            ;;
+        long-break)
+            start_timer "single" "long_break"
+            exit 0
+            ;;
+        toggle|pause|resume)
+            toggle_pause
+            exit 0
+            ;;
+        skip|next)
+            skip_phase
+            exit 0
+            ;;
+        stop|reset)
+            stop_timer
+            exit 0
+            ;;
+        stats)
+            show_stats --no-wait
+            exit 0
+            ;;
+        refresh-stats)
+            refresh_stats_cache
+            notify_waybar
+            exit 0
+            ;;
+        -h|--help)
+            echo "Usage: $(basename "$0") [COMMAND]"
+            echo ""
+            echo "Interactive:"
+            echo "  pomodoro              Open interactive FZF Pomodoro menu"
+            echo ""
+            echo "Commands:"
+            echo "  pomodoro session      Start auto-cycling Pomodoro session"
+            echo "  pomodoro single       Start a single focus timer"
+            echo "  pomodoro break        Start a short break timer"
+            echo "  pomodoro long-break   Start a long break timer"
+            echo "  pomodoro toggle       Pause or resume active timer"
+            echo "  pomodoro skip         Skip to next phase"
+            echo "  pomodoro stop         Stop and reset timer"
+            echo "  pomodoro stats        Show daily & current month focus statistics"
+            exit 0
+            ;;
+        *)
+            echo "Unknown command '$1'. Run 'pomodoro --help' for usage." >&2
+            exit 1
+            ;;
+    esac
+fi
+
+if ! command -v fzf >/dev/null 2>&1; then
+    echo "Error: fzf is required for interactive mode." >&2
+    exit 1
+fi
+
+# Interactive TUI Main Loop
+while true; do
+    clear
+    load_config
+    load_state
+    refresh_stats_cache
+    # shellcheck disable=SC1090
+    source "$STATS_CACHE"
+
+    now=0
+    printf -v now '%(%s)T' -1
+
+    status_line="Idle"
+    if [ "$STATUS" = "running" ]; then
+        rem=$((END_TIME - now))
+        [ "$rem" -lt 0 ] && rem=0
+        phase_label="${PHASE//_/ }"
+        status_line="Running (${phase_label^} $(format_mmss "$rem"))"
+    elif [ "$STATUS" = "paused" ]; then
+        phase_label="${PHASE//_/ }"
+        status_line="Paused (${phase_label^} $(format_mmss "$REMAINING"))"
+    fi
+
+    today_fmt=$(format_duration "$TODAY_SEC")
+    month_fmt=$(format_duration "$MONTH_SEC")
+
+    actions=""
+    if [ "$STATUS" = "idle" ]; then
+        actions="󱎫  Start Pomodoro Session (${FOCUS_MIN}m / ${SHORT_BREAK_MIN}m / ${LONG_BREAK_MIN}m × ${SESSIONS_BEFORE_LONG})\n󰔛  Start Single Focus Timer (${FOCUS_MIN}m)\n󰅶  Start Short Break (${SHORT_BREAK_MIN}m)\n󰒲  Start Long Break (${LONG_BREAK_MIN}m)\n󰄪  View Focus Stats (Today: ${today_fmt} | Month: ${month_fmt})\n󰒓  Edit Timings & Cycle Settings\n󰅚  Exit"
+    else
+        toggle_label="󰏤  Pause Timer"
+        [ "$STATUS" = "paused" ] && toggle_label="󰐊  Resume Timer"
+        actions="${toggle_label}\n󰒭  Skip to Next Phase\n󰓛  Stop & Reset Timer\n󰄪  View Focus Stats (Today: ${today_fmt} | Month: ${month_fmt})\n󰒓  Edit Timings & Cycle Settings\n󰅚  Exit"
+    fi
+
+    header="Pomodoro (${status_line}) | Today: ${today_fmt} | Month: ${month_fmt} | ESC: Quit"
+    chosen=$(echo -e "$actions" | fzf_menu "Pomodoro" "$header") || exit 0
+    [ -z "$chosen" ] && exit 0
+
+    case "$chosen" in
+        *"Start Pomodoro Session"*)
+            start_timer "session" "focus"
+            exit 0
+            ;;
+        *"Start Single Focus Timer"*)
+            start_timer "single" "focus"
+            exit 0
+            ;;
+        *"Start Short Break"*)
+            start_timer "single" "short_break"
+            exit 0
+            ;;
+        *"Start Long Break"*)
+            start_timer "single" "long_break"
+            exit 0
+            ;;
+        *"Pause Timer"*|*"Resume Timer"*)
+            toggle_pause
+            ;;
+        *"Skip to Next Phase"*)
+            skip_phase
+            ;;
+        *"Stop & Reset Timer"*)
+            stop_timer
+            ;;
+        *"View Focus Stats"*)
+            show_stats
+            ;;
+        *"Edit Timings & Cycle Settings"*)
+            edit_settings_menu
+            ;;
+        *"Exit"*)
+            exit 0
+            ;;
+    esac
+done
