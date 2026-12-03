@@ -80,7 +80,7 @@ EOF
 }
 
 notify_waybar() {
-    pkill -RTMIN+9 waybar 2>/dev/null || true
+    pkill -USR1 -f "waybar-pomodoro" 2>/dev/null || true
 }
 
 send_notification() {
@@ -523,6 +523,190 @@ edit_settings_menu() {
     done
 }
 
+ensure_fresh_stats_cache() {
+    local today
+    printf -v today '%(%Y-%m-%d)T' -1
+    if [ -f "$STATS_CACHE" ]; then
+        # shellcheck disable=SC1090
+        source "$STATS_CACHE"
+    fi
+    if [ "${CACHE_DATE:-}" != "$today" ]; then
+        refresh_stats_cache
+        # shellcheck disable=SC1090
+        source "$STATS_CACHE"
+    fi
+}
+
+rofi_dmenu() {
+    local prompt="$1"
+    local mesg="${2:-}"
+    shift 2 2>/dev/null || shift 1
+    if [ -n "$mesg" ]; then
+        rofi -dmenu -i -no-show-icons -p "$prompt" -mesg "$mesg" "$@"
+    else
+        rofi -dmenu -i -no-show-icons -p "$prompt" "$@"
+    fi
+}
+
+rofi_prompt_int() {
+    local label="$1"
+    local current="$2"
+    local min_val="${3:-1}"
+    local max_val="${4:-240}"
+    local val
+    val=$(printf "" | rofi -dmenu -no-show-icons -p "$label" -mesg "Enter ${min_val}–${max_val} (current: ${current})" -theme-str 'listview { enabled: false; }') || return 1
+    if [[ "$val" =~ ^[0-9]+$ ]] && [ "$val" -ge "$min_val" ] && [ "$val" -le "$max_val" ]; then
+        printf '%s' "$val"
+        return 0
+    fi
+    return 1
+}
+
+rofi_stats_menu() {
+    ensure_fresh_stats_cache
+    local today cur_month month_label
+    printf -v today '%(%Y-%m-%d)T' -1
+    printf -v cur_month '%(%Y-%m)T' -1
+    month_label=$(date '+%B %Y')
+
+    local today_fmt month_fmt
+    today_fmt=$(format_duration "$TODAY_SEC")
+    month_fmt=$(format_duration "$MONTH_SEC")
+
+    local mesg="<b>${month_label}</b>  │  Today: <b>${today_fmt}</b> (${TODAY_SESSIONS})  │  Month: <b>${month_fmt}</b> (${MONTH_SESSIONS})"
+    local rows=""
+    if [ ! -f "$HISTORY_FILE" ] || [ "$MONTH_SEC" -eq 0 ]; then
+        rows="No focus sessions recorded yet this month."
+    else
+        rows=$(awk -F',' -v m="$cur_month" '
+        $3 == "focus" && substr($1, 1, 7) == m {
+            secs[$1] += $2
+            cnt[$1] += 1
+            if (secs[$1] > max_s) max_s = secs[$1]
+        }
+        END {
+            n = asorti(secs, dates)
+            for (i = n; i >= 1; i--) {
+                d = dates[i]
+                s = secs[d]
+                c = cnt[d]
+                h = int(s / 3600)
+                min = int((s % 3600) / 60)
+                if (h > 0) tstr = sprintf("%dh %02dm", h, min)
+                else tstr = sprintf("%dm", min)
+                bar_len = (max_s > 0) ? int((s * 12) / max_s) : 0
+                if (bar_len < 1 && s > 0) bar_len = 1
+                bar = ""
+                for (b = 0; b < bar_len; b++) bar = bar "█"
+                for (b = bar_len; b < 12; b++) bar = bar "░"
+                printf "%s  │  %-7s (%2d)  │  %s\n", d, tstr, c, bar
+            }
+        }
+        ' "$HISTORY_FILE")
+    fi
+
+    local choice
+    choice=$(printf "󰌍  Back to Pomodoro Menu\n%s\n" "$rows" | rofi_dmenu "󰄪 Stats" "$mesg") || return 0
+    if [[ "$choice" == *"Back to Pomodoro Menu"* ]]; then
+        rofi_main_menu
+    fi
+}
+
+rofi_settings_menu() {
+    while true; do
+        load_config
+        local opts
+        opts=$(printf "%s\n%s\n%s\n%s\n%s" \
+            "󱎫  Focus Duration              →  ${FOCUS_MIN} min" \
+            "󰅶  Short Break Duration        →  ${SHORT_BREAK_MIN} min" \
+            "󰒲  Long Break Duration         →  ${LONG_BREAK_MIN} min" \
+            "󰑐  Pomodoros Before Long Break →  ${SESSIONS_BEFORE_LONG} sessions" \
+            "󰌍  Back to Pomodoro Menu")
+
+        local choice
+        choice=$(printf "%s\n" "$opts" | rofi_dmenu "󰒓 Timings" "Select a value to edit") || return 0
+        [ -z "$choice" ] && return 0
+
+        local new_val
+        case "$choice" in
+            *"Focus Duration"*)
+                if new_val=$(rofi_prompt_int "Focus (min)" "$FOCUS_MIN" 1 180); then
+                    FOCUS_MIN="$new_val"; save_config; notify_waybar
+                fi
+                ;;
+            *"Short Break Duration"*)
+                if new_val=$(rofi_prompt_int "Short Break (min)" "$SHORT_BREAK_MIN" 1 60); then
+                    SHORT_BREAK_MIN="$new_val"; save_config; notify_waybar
+                fi
+                ;;
+            *"Long Break Duration"*)
+                if new_val=$(rofi_prompt_int "Long Break (min)" "$LONG_BREAK_MIN" 1 120); then
+                    LONG_BREAK_MIN="$new_val"; save_config; notify_waybar
+                fi
+                ;;
+            *"Pomodoros Before Long Break"*)
+                if new_val=$(rofi_prompt_int "Sessions" "$SESSIONS_BEFORE_LONG" 1 12); then
+                    SESSIONS_BEFORE_LONG="$new_val"; save_config; notify_waybar
+                fi
+                ;;
+            *"Back to Pomodoro Menu"*)
+                rofi_main_menu
+                return 0
+                ;;
+        esac
+    done
+}
+
+rofi_main_menu() {
+    load_config
+    load_state
+    ensure_fresh_stats_cache
+
+    local now=0
+    printf -v now '%(%s)T' -1
+
+    local status_line="Idle"
+    if [ "$STATUS" = "running" ]; then
+        local rem=$((END_TIME - now))
+        [ "$rem" -lt 0 ] && rem=0
+        local phase_label="${PHASE//_/ }"
+        status_line="Running: ${phase_label^} $(format_mmss "$rem")"
+    elif [ "$STATUS" = "paused" ]; then
+        local phase_label="${PHASE//_/ }"
+        status_line="Paused: ${phase_label^} $(format_mmss "$REMAINING")"
+    fi
+
+    local today_fmt month_fmt
+    today_fmt=$(format_duration "$TODAY_SEC")
+    month_fmt=$(format_duration "$MONTH_SEC")
+
+    local mesg="<b>${status_line}</b>  │  Today: <b>${today_fmt}</b>  │  Month: <b>${month_fmt}</b>"
+    local actions=""
+    if [ "$STATUS" = "idle" ]; then
+        actions="󱎫  Start Pomodoro Session (${FOCUS_MIN}m / ${SHORT_BREAK_MIN}m / ${LONG_BREAK_MIN}m × ${SESSIONS_BEFORE_LONG})\n󰔛  Start Single Focus Timer (${FOCUS_MIN}m)\n󰅶  Start Short Break (${SHORT_BREAK_MIN}m)\n󰒲  Start Long Break (${LONG_BREAK_MIN}m)\n󰄪  View Focus Stats (Today & This Month)\n󰒓  Edit Timings & Cycle Settings"
+    else
+        local toggle_label="󰏤  Pause Timer"
+        [ "$STATUS" = "paused" ] && toggle_label="󰐊  Resume Timer"
+        actions="${toggle_label}\n󰒭  Skip to Next Phase\n󰓛  Stop & Reset Timer\n󰄪  View Focus Stats (Today & This Month)\n󰒓  Edit Timings & Cycle Settings"
+    fi
+
+    local chosen
+    chosen=$(echo -e "$actions" | rofi_dmenu "󱎫 Pomodoro" "$mesg") || return 0
+    [ -z "$chosen" ] && return 0
+
+    case "$chosen" in
+        *"Start Pomodoro Session"*)     start_timer "session" "focus" ;;
+        *"Start Single Focus Timer"*)   start_timer "single" "focus" ;;
+        *"Start Short Break"*)          start_timer "single" "short_break" ;;
+        *"Start Long Break"*)           start_timer "single" "long_break" ;;
+        *"Pause Timer"*|*"Resume Timer"*) toggle_pause ;;
+        *"Skip to Next Phase"*)         skip_phase ;;
+        *"Stop & Reset Timer"*)         stop_timer ;;
+        *"View Focus Stats"*)           rofi_stats_menu ;;
+        *"Edit Timings & Cycle Settings"*) rofi_settings_menu ;;
+    esac
+}
+
 # Ensure config, state, and stats cache exist
 load_config
 load_state
@@ -531,6 +715,10 @@ load_state
 # CLI direct commands
 if [ $# -gt 0 ]; then
     case "$1" in
+        menu)
+            rofi_main_menu
+            exit 0
+            ;;
         _tick)
             handle_tick
             exit 0

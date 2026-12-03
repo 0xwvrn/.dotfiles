@@ -97,12 +97,10 @@
     },
     "custom/pomodoro": {
         "format": "{}",
-        "interval": 1,
         "return-type": "json",
         "exec": "~/.local/bin/waybar-pomodoro",
-        "signal": 9,
         "tooltip": true,
-        "on-click": "kitty --app-id tui-pomodoro -e pomodoro",
+        "on-click": "~/.local/bin/pomodoro menu",
         "on-click-middle": "~/.local/bin/pomodoro toggle",
         "on-click-right": "~/.local/bin/pomodoro stop"
     },

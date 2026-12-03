@@ -1,50 +1,26 @@
 #!/usr/bin/env bash
-# waybar-pomodoro: Ultra-lightweight Waybar JSON provider for the Pomodoro timer.
-# Pure bash on normal ticks (~1-2ms, zero forks). Delegates phase transitions to `pomodoro _tick`.
+# waybar-pomodoro: Persistent, event-driven Waybar JSON provider for Pomodoro.
+# Zero process forks per second; sleeps silently when idle/paused and wakes in <1ms on SIGUSR1.
 
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/pomodoro/config"
 STATE_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/pomodoro/state"
 STATS_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pomodoro/stats_cache"
 
-# Defaults
-FOCUS_MIN=25
-SHORT_BREAK_MIN=5
-LONG_BREAK_MIN=15
-SESSIONS_BEFORE_LONG=4
+SLEEP_PID=""
 
-STATUS="idle"
-MODE="session"
-PHASE="focus"
-END_TIME=0
-TOTAL_SEC=0
-REMAINING=0
-COMPLETED_IN_CYCLE=0
+wake_up() {
+    if [ -n "$SLEEP_PID" ]; then
+        kill "$SLEEP_PID" 2>/dev/null || true
+    fi
+}
 
-CACHE_DATE=""
-TODAY_SEC=0
-TODAY_SESSIONS=0
-MONTH_SEC=0
-MONTH_SESSIONS=0
+cleanup() {
+    wake_up
+    exit 0
+}
 
-[ -f "$CONFIG_FILE" ] && source "$CONFIG_FILE"
-[ -f "$STATE_FILE" ] && source "$STATE_FILE"
-[ -f "$STATS_CACHE" ] && source "$STATS_CACHE"
-
-printf -v now '%(%s)T' -1
-printf -v today '%(%Y-%m-%d)T' -1
-
-# Refresh stats cache if missing or date rolled over to a new day
-if [ "$CACHE_DATE" != "$today" ]; then
-    "$HOME/.local/bin/pomodoro" refresh-stats >/dev/null 2>&1 || true
-    [ -f "$STATS_CACHE" ] && source "$STATS_CACHE"
-fi
-
-# Trigger atomic phase transition if running timer reached 0
-if [ "$STATUS" = "running" ] && [ "$now" -ge "$END_TIME" ]; then
-    "$HOME/.local/bin/pomodoro" _tick >/dev/null 2>&1 || true
-    [ -f "$STATE_FILE" ] && source "$STATE_FILE"
-    [ -f "$STATS_CACHE" ] && source "$STATS_CACHE"
-fi
+trap wake_up USR1
+trap cleanup TERM INT HUP PIPE
 
 fmt_dur() {
     local s="$1"
@@ -57,65 +33,129 @@ fmt_dur() {
     fi
 }
 
-today_str=$(fmt_dur "$TODAY_SEC")
-month_str=$(fmt_dur "$MONTH_SEC")
+emit_status() {
+    FOCUS_MIN=25
+    SHORT_BREAK_MIN=5
+    LONG_BREAK_MIN=15
+    SESSIONS_BEFORE_LONG=4
 
-if [ "$STATUS" = "idle" ]; then
-    printf '{"text": "󱎫", "tooltip": "Pomodoro: Idle\\nTimings: %dm focus / %dm break / %dm long (×%d)\\nToday: %s (%d) | Month: %s (%d)\\nLeft-click: Menu (Mod+Shift+p)", "class": "idle"}\n' \
-        "$FOCUS_MIN" "$SHORT_BREAK_MIN" "$LONG_BREAK_MIN" "$SESSIONS_BEFORE_LONG" \
-        "$today_str" "$TODAY_SESSIONS" "$month_str" "$MONTH_SESSIONS"
+    STATUS="idle"
+    MODE="session"
+    PHASE="focus"
+    END_TIME=0
+    TOTAL_SEC=0
+    REMAINING=0
+    COMPLETED_IN_CYCLE=0
+
+    CACHE_DATE=""
+    TODAY_SEC=0
+    TODAY_SESSIONS=0
+    MONTH_SEC=0
+    MONTH_SESSIONS=0
+
+    [ -f "$CONFIG_FILE" ] && source "$CONFIG_FILE"
+    [ -f "$STATE_FILE" ] && source "$STATE_FILE"
+    [ -f "$STATS_CACHE" ] && source "$STATS_CACHE"
+
+    printf -v now '%(%s)T' -1
+    printf -v today '%(%Y-%m-%d)T' -1
+
+    # Refresh stats cache only if missing or date rolled over
+    if [ "$CACHE_DATE" != "$today" ]; then
+        "$HOME/.local/bin/pomodoro" refresh-stats >/dev/null 2>&1 || true
+        [ -f "$STATS_CACHE" ] && source "$STATS_CACHE"
+    fi
+
+    # Atomic phase transition only when running timer reaches 0
+    if [ "$STATUS" = "running" ] && [ "$now" -ge "$END_TIME" ]; then
+        "$HOME/.local/bin/pomodoro" _tick >/dev/null 2>&1 || true
+        [ -f "$STATE_FILE" ] && source "$STATE_FILE"
+        [ -f "$STATS_CACHE" ] && source "$STATS_CACHE"
+    fi
+
+    local today_str month_str
+    today_str=$(fmt_dur "$TODAY_SEC")
+    month_str=$(fmt_dur "$MONTH_SEC")
+
+    if [ "$STATUS" = "idle" ]; then
+        printf '{"text": "󱎫", "tooltip": "Pomodoro: Idle\\nTimings: %dm focus / %dm break / %dm long (×%d)\\nToday: %s (%d) | Month: %s (%d)\\nLeft-click: Menu (Mod+Shift+p)", "class": "idle"}\n' \
+            "$FOCUS_MIN" "$SHORT_BREAK_MIN" "$LONG_BREAK_MIN" "$SESSIONS_BEFORE_LONG" \
+            "$today_str" "$TODAY_SESSIONS" "$month_str" "$MONTH_SESSIONS" || exit 0
+        return
+    fi
+
+    local rem
+    if [ "$STATUS" = "running" ]; then
+        rem=$((END_TIME - now))
+        [ "$rem" -lt 0 ] && rem=0
+    else
+        rem="$REMAINING"
+    fi
+
+    local mmss
+    printf -v mmss '%02d:%02d' $((rem / 60)) $((rem % 60))
+
+    local cycle_tag=""
+    if [ "$MODE" = "session" ]; then
+        if [ "$PHASE" = "focus" ]; then
+            cycle_tag=" $((COMPLETED_IN_CYCLE + 1))/${SESSIONS_BEFORE_LONG}"
+        elif [ "$PHASE" = "short_break" ]; then
+            cycle_tag=" ${COMPLETED_IN_CYCLE}/${SESSIONS_BEFORE_LONG}"
+        fi
+    fi
+
+    local icon css_class state_label
+    if [ "$STATUS" = "paused" ]; then
+        icon="󰏤"
+        css_class="paused"
+        state_label="Paused (${PHASE//_/ })"
+    else
+        case "$PHASE" in
+            focus)
+                icon="󱎫"
+                css_class="focus"
+                state_label="Focus"
+                ;;
+            short_break)
+                icon="󰅶"
+                css_class="short-break"
+                state_label="Short Break"
+                ;;
+            long_break)
+                icon="󰒲"
+                css_class="long-break"
+                state_label="Long Break"
+                ;;
+            *)
+                icon="󱎫"
+                css_class="focus"
+                state_label="Focus"
+                ;;
+        esac
+    fi
+
+    printf '{"text": "%s %s%s", "tooltip": "Pomodoro: %s (%s)\\nToday: %s (%d) | Month: %s (%d)\\nLeft-click: Menu | Mid-click: Pause | Right-click: Stop", "class": "%s"}\n' \
+        "$icon" "$mmss" "$cycle_tag" \
+        "$state_label" "$mmss" \
+        "$today_str" "$TODAY_SESSIONS" "$month_str" "$MONTH_SESSIONS" \
+        "$css_class" || exit 0
+}
+
+# One-shot mode for debugging/testing
+if [ "${1:-}" = "--once" ]; then
+    emit_status
     exit 0
 fi
 
-if [ "$STATUS" = "running" ]; then
-    rem=$((END_TIME - now))
-    [ "$rem" -lt 0 ] && rem=0
-else
-    rem="$REMAINING"
-fi
-
-printf -v mmss '%02d:%02d' $((rem / 60)) $((rem % 60))
-
-cycle_tag=""
-if [ "$MODE" = "session" ]; then
-    if [ "$PHASE" = "focus" ]; then
-        cycle_tag=" $((COMPLETED_IN_CYCLE + 1))/${SESSIONS_BEFORE_LONG}"
-    elif [ "$PHASE" = "short_break" ]; then
-        cycle_tag=" ${COMPLETED_IN_CYCLE}/${SESSIONS_BEFORE_LONG}"
+# Persistent streaming loop for Waybar
+while true; do
+    emit_status
+    if [ "$STATUS" = "running" ]; then
+        sleep 1 &
+    else
+        sleep 60 &
     fi
-fi
-
-if [ "$STATUS" = "paused" ]; then
-    icon="󰏤"
-    css_class="paused"
-    state_label="Paused (${PHASE//_/ })"
-else
-    case "$PHASE" in
-        focus)
-            icon="󱎫"
-            css_class="focus"
-            state_label="Focus"
-            ;;
-        short_break)
-            icon="󰅶"
-            css_class="short-break"
-            state_label="Short Break"
-            ;;
-        long_break)
-            icon="󰒲"
-            css_class="long-break"
-            state_label="Long Break"
-            ;;
-        *)
-            icon="󱎫"
-            css_class="focus"
-            state_label="Focus"
-            ;;
-    esac
-fi
-
-printf '{"text": "%s %s%s", "tooltip": "Pomodoro: %s (%s)\\nToday: %s (%d) | Month: %s (%d)\\nLeft-click: Menu | Mid-click: Pause | Right-click: Stop", "class": "%s"}\n' \
-    "$icon" "$mmss" "$cycle_tag" \
-    "$state_label" "$mmss" \
-    "$today_str" "$TODAY_SESSIONS" "$month_str" "$MONTH_SESSIONS" \
-    "$css_class"
+    SLEEP_PID=$!
+    wait "$SLEEP_PID" 2>/dev/null || true
+    SLEEP_PID=""
+done

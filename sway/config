@@ -383,8 +383,8 @@ bindsym $super+r mode "resize"
     bindsym $super+Shift+v exec kitty --app-id tui-vpn -e vpn
 
     # Pomodoro Timer & Focus Stats Manager
-    bindsym $mod+Shift+p exec kitty --app-id tui-pomodoro -e pomodoro
-    bindsym $super+Shift+p exec kitty --app-id tui-pomodoro -e pomodoro
+    bindsym $mod+Shift+p exec ~/.local/bin/pomodoro menu
+    bindsym $super+Shift+p exec ~/.local/bin/pomodoro menu
 
     # Minimal TUI System Settings
     bindsym $mod+comma exec kitty --app-id tui-settings -e ~/.local/bin/settings
