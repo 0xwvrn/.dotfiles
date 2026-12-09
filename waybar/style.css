@@ -83,6 +83,15 @@ window#waybar {
     color: @color6;
 }
 
+#memory.warning {
+    color: @color3;
+}
+
+#memory.critical {
+    color: @color1;
+    font-weight: 700;
+}
+
 #network {
     color: @color4;
 }

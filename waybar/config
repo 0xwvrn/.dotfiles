@@ -69,9 +69,14 @@
         "on-click": "kitty --app-id tui-monitor -e btm"
     },
     "memory": {
-        "interval": 5,
+        "interval": 2,
         "format": "{used:0.1f}G ",
-        "tooltip-format": "RAM: {used:0.1f}GiB / {total:0.1f}GiB ({percentage}%)\nSwap: {swapUsed:0.1f}GiB / {swapTotal:0.1f}GiB"
+        "tooltip-format": "RAM: {used:0.2f}GiB / {total:0.2f}GiB ({percentage}%)\nAvailable: {avail:0.2f}GiB\nSwap: {swapUsed:0.2f}GiB / {swapTotal:0.2f}GiB",
+        "states": {
+            "warning": 75,
+            "critical": 90
+        },
+        "on-click": "kitty --app-id tui-monitor -e btm"
     },
     "network": {
         "interface": "wlan0",
