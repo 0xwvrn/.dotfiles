@@ -5,6 +5,8 @@
 set -e
 
 POLL_INTERVAL=40
+SOUND_VOLUME_PA=98304  # 150% (65536 = 100%)
+SOUND_VOLUME_PW=1.5    # 150% (1.0 = 100%)
 
 find_battery() {
     if [ -d "/sys/class/power_supply/BAT0" ]; then
@@ -27,10 +29,10 @@ play_sound() {
 
     if [ -f "$sound_file" ]; then
         if command -v paplay >/dev/null 2>&1; then
-            paplay "$sound_file" 2>/dev/null && return 0
+            paplay --volume="$SOUND_VOLUME_PA" "$sound_file" 2>/dev/null && return 0
         fi
         if command -v pw-play >/dev/null 2>&1; then
-            pw-play "$sound_file" 2>/dev/null && return 0
+            pw-play --volume="$SOUND_VOLUME_PW" "$sound_file" 2>/dev/null && return 0
         fi
     fi
 
